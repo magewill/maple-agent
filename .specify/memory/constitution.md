@@ -1,25 +1,52 @@
 <!--
 Sync Impact Report
-- Version change: 1.1.0 -> 1.2.0
-- Rationale: MINOR bump. Clarifies the LangChain v1 Agent standard to require
-  `langchain.agents.create_agent` with the `system_prompt` parameter and centralized Agent
-  construction, and adds a principle for domain-oriented module organization of tools and
-  supporting modules.
+- Version change: 1.3.0 -> 1.3.1
+- Rationale: PATCH bump. Deduplicates normative rules introduced in 1.3.0 by
+  assigning a single owning section to each rule and replacing restatements with
+  cross-references. No principle, requirement, or MUST/MUST NOT obligation is
+  added, removed, or weakened.
 - Modified principles:
-  I. LangChain v1 Agent Standard (NON-NEGOTIABLE)
-- Added principles:
-  VII. Domain-Oriented Module Organization
+  I. LangChain v1 Agent Standard (no-hardcoded model names/endpoints absorbed)
+  III. Langfuse v5 Observability (tracing abstraction covers all capabilities;
+       no-`.env` availability consolidated)
+  IV. Environment-Driven Configuration and Secrets Hygiene (duplicate items moved
+      to Principles III/VIII/XII; fail-fast wording consolidated)
+  VIII. LangChain-Ecosystem Business Base Framework (provider clients, `__init__`,
+        YAGNI, and capability-parity rules consolidated here; tracing clause points
+        to Principle III)
+  IX. Stable Public Contracts and Evolution (guardrail preservation clause covers
+      "to make tests pass")
+  X. Unified Error and Result Semantics (redaction details point to Principle XI)
+  XI. Runtime, Context, and Safety Discipline (removed duplicated tracing
+      degradation, flush, SDK, and redaction restatements)
+  XII. Naming, Documentation, and Repository Stability (spec-layout details
+       replaced by a reference to the project rule)
+- Added principles: none
 - Removed principles: none
+- Modified sections:
+  Additional Constraints (removed duplicate capability-completeness item §6;
+  slimmed provider-parity and security items to references; renumbered §7-§9 to
+  §6-§8)
+  Development Workflow and Quality Gates (Compliance review and Complexity
+  discipline now reference owning sections; pre-submit checklist trimmed to
+  operational checks with clause references; spec-layout details referenced)
+  Governance (removed duplicated single-source and compliance-review text;
+  review procedure now lives here and references Additional Constraints §7)
 - Added sections: none
-- Removed sections: none
-- Migration note: Existing Agent code already uses `langchain.agents.create_agent` and
-  `system_prompt`; documentation references to `systemPrompt` map to `system_prompt`.
-  Tool definitions previously collected in `src/llm/tools.py` are split into per-domain
-  modules under `src/llm/tools/`.
+- Removed sections: Amendment History (redundant with this Sync Impact Report)
+- Migration note: No behavior or obligation change. Cross-references to Additional
+  Constraints shift: old §7 -> §6, old §8 -> §7, old §9 -> §8. Known Deviations
+  D-1..D-6 are unchanged except the D-1..D-3 handling text now references the owning
+  rules.
 - Follow-up TODOs: none (amendment date set to the current date)
 -->
 
-# test Constitution
+# Maple Agent Framework Constitution
+
+> This file is the single source of truth for project rules and supersedes conflicting
+> local conventions. `README.md`, `docs/`, `AGENTS.md`, and tool rules may refine it
+> but MUST NOT contradict it or create a second rule source. All contributors MUST
+> comply.
 
 ## Core Principles
 
@@ -36,7 +63,8 @@ The project runs on Python >= 3.12 and LangChain >= 1.7.0.
   construction APIs MUST NOT be used in any new or modified code.
 - Model providers MUST be accessed through `langchain-gemini` and `langchain-openai`.
 - Model selection MUST be centralized in a single configuration/factory layer. Business and
-  feature modules MUST NOT instantiate vendor clients directly.
+  feature modules MUST NOT instantiate vendor clients directly or hardcode model names
+  and endpoints.
 
 Rationale: LangChain v1 is the supported API surface; pinning Agent construction to
 `langchain.agents.create_agent` keeps orchestration behavior consistent and avoids
@@ -59,13 +87,14 @@ standard makes contracts testable and prevents untyped data drift.
 - All LLM calls and key trace data MUST be reported through Langfuse v5 (>= 5.3.0).
 - Underlying dependencies MUST satisfy Langfuse v5 minimums: Python >= 3.11,
   `langchain-core` >= 1, `openai` >= 1.0.
-- LLM invocations MUST flow through the project's tracing abstraction layer (currently
+- All tracing MUST flow through the project's tracing abstraction layer (currently
   `src/llm/tracing.py`: `trace`, `build_callbacks`, `flush_tracing`) rather than scattering
-  direct Langfuse SDK calls across business logic.
+  direct Langfuse SDK calls across capabilities or business logic.
 - Short-lived processes MUST call `flush_tracing()` before exit so buffered traces are not
   lost.
 - When Langfuse credentials are absent, tracing MUST degrade to a no-op without breaking
-  the primary workflow.
+  the primary workflow; capability APIs MUST remain usable without a configured tracing
+  backend or `.env`.
 
 Rationale: Complete traces are required for debugging and evaluation of agent behavior;
 centralizing reporting keeps instrumentation consistent and swappable.
@@ -77,8 +106,15 @@ centralizing reporting keeps instrumentation consistent and swappable.
 - Secrets MUST NOT be hardcoded in source code, notebooks, tests, or committed files.
 - `.env` MUST remain ignored by version control; repositories MUST NOT require a local
   `.env` to pass static checks or unit tests.
-- Missing required environment variables MUST fail fast with a clear error that names the
-  variable.
+- Missing required environment variables or configuration MUST fail fast with a clear
+  error that names the missing variable or key.
+- Configuration keys and environment variables MUST be registered in the owning
+  capability's developer handbook (see Principle XII).
+- New cross-cutting or global feature switches MUST default to disabled and document how
+  to enable and disable them; existing switches MUST keep their released defaults.
+- Only degradation explicitly designed by this constitution or a capability contract may
+  proceed silently (tracing is covered by Principle III); missing required dependencies
+  or unsupported capabilities MUST fail fast with a typed domain error (Principle X).
 
 Rationale: Credential leakage is a critical risk, and environment-driven config keeps the
 same code portable across developer machines and deployment targets.
@@ -147,49 +183,405 @@ Rationale: Domain-oriented boundaries keep each business capability cohesive and
 independently testable, prevent a shared tools file from becoming a monolith, and make
 cross-domain dependencies explicit and typed.
 
+### VIII. LangChain-Ecosystem Business Base Framework (NON-NEGOTIABLE)
+
+The repository is a reusable **business base framework** built on the LangChain ecosystem
+(`langchain`, `langchain-core`, `langgraph`, provider packages, `langfuse`), not a
+single-scenario application. Capabilities are delivered as independent, composable
+packages that business projects consume selectively.
+
+- Framework capabilities MUST be organized as capability packages under `src/` (currently
+  `src/llm` for model/agent/tool orchestration and `src/rag` for retrieval backends; the
+  application and entry layer is `src/maple`). Each capability package MUST be
+  independently importable, testable, and replaceable without importing the entry layer
+  or another capability's private internals.
+- Capability packages MUST follow the same internal layering: domain contracts, errors,
+  and settings first (`contracts.py`, `errors.py`, `config.py`); then protocols or
+  abstract interfaces (`backend.py`, `embedding.py`); then concrete adapters or
+  implementations in a dedicated subpackage (`backends/`, `tools/`); then orchestration
+  services (`service.py`, `agent.py`); then registry and factory wiring (`registry.py`,
+  `factory.py`). The entry layer (`src/maple`) only assembles capabilities and MUST NOT
+  contain reusable capability logic.
+- Dependency direction MUST point from orchestration and adapters toward abstractions and
+  shared contracts. Core contracts, errors, and protocols MUST NOT import adapters, vendor
+  SDKs, or the entry layer. Capabilities MUST NOT import another capability's private
+  (`_`-prefixed) state; cross-capability use MUST go through the provider's public typed
+  exports or a shared abstraction such as `src/llm/tracing.py`.
+- Every replaceable capability MUST ship the same plug-in contract set: typed Pydantic
+  contracts, typed error hierarchy, settings/config loader, protocol/interface, registry
+  plus construction factory, reference implementation, reusable conformance checks, and a
+  developer handbook. Adding a new adapter MUST require only implementing the protocol,
+  registering it, and passing the shared conformance suite -- never changing callers,
+  contracts, or other adapters (see Principle VII).
+- Optional backend dependencies MUST be optional in `pyproject.toml` (extras) and imported
+  lazily inside the adapter loader; importing a capability package or using another active
+  adapter MUST NOT fail when an inactive adapter's dependency is absent. Missing optional
+  dependencies MUST surface as typed configuration/missing-dependency errors that name the
+  dependency, never as an import crash or a silent fallback.
+- Each capability MUST expose one public facade through its package `__init__.py` and
+  `__all__`; package initializers follow Principle VII and MUST NOT import optional
+  adapters eagerly. There MUST be exactly one mechanism per capability (one agent
+  orchestration path, one tool registry, one retrieval contract); parallel stacks or
+  duplicate abstractions MUST NOT be introduced.
+- The framework MUST reuse LangChain ecosystem building blocks instead of reimplementing
+  them: Agent construction, messages, tools, callbacks, and model abstractions come from
+  LangChain/LangGraph; tracing follows Principles III and XI. Domain contracts that
+  intentionally decouple from a vendor (for example `RagBackend`) MUST adapt at the
+  adapter boundary and MUST NOT leak vendor SDK types into business callers.
+- Vendor clients for capabilities other than model providers (for example retrieval
+  backends) MUST be constructed only inside adapter modules. Business and orchestration
+  modules MUST NOT instantiate vendor clients.
+- Demo or business scenarios shipped in the repository (for example weather, order, and
+  after-sales tools) MUST live in domain tool/example modules and MUST NOT shape or
+  contaminate core contracts, registries, or configuration defaults.
+- YAGNI and extraction threshold: new abstractions, extension points, configuration
+  switches, caches, and registration/reflection layers MUST be justified by a concrete
+  current requirement; extract a new abstraction only when the logic is reused in two or
+  more places or materially reduces complexity, and prefer extending existing layers
+  under `src/` before introducing a new abstraction or parallel stack. Single-use
+  abstractions and unused public APIs MUST NOT be added.
+- Capability parity: wrappers over LangChain components or external services MUST cover
+  the core capabilities of the wrapped component; capabilities intentionally not supported
+  MUST be recorded in the owning capability's handbook as a
+  `Capability | Reason | Alternative` table. Declared support MUST be implemented; a
+  provider, option, or capability that cannot be implemented MUST be rejected early with
+  a clear typed error and listed in that table.
+
+Rationale: A base framework is consumed by multiple business projects; capability
+isolation, uniform plug-in contracts, lazy optional dependencies, and LangChain-native
+abstractions let teams add or swap capabilities without breaking callers or duplicating
+orchestration logic.
+
+### IX. Stable Public Contracts and Evolution
+
+- Public contracts include: symbols exported through `__init__.py`/`__all__`; Pydantic
+  model field names, types, defaults, and validators; public function/method signatures;
+  tool names, descriptions, and input schemas; environment variable and configuration key
+  names; error class hierarchy and `ErrorCategory`/`retryable` semantics; trace names and
+  attributes; and protocol method obligations.
+- Changes that alter public contract defaults or behavior MUST be deliberate. Cleanup or
+  unification refactors MUST NOT change observable behavior or code organization. Before
+  rewriting existing logic, list the old observable behavior (return shape, order, and
+  values; raised exceptions and triggers; side effects on inputs, state, and shared
+  caches; caller impact) and prove equivalence item by item. If any item cannot be
+  preserved, the change is not a refactor and MUST be justified as a breaking change or
+  feature removal.
+- MUST NOT delete or weaken validation, sanitization, redaction, boundary checks,
+  prompt-injection or tool guards, capability negotiation, or fail-fast checks under the
+  name of simplification or to make tests pass; removing any of them requires separate
+  justification with a threat model and replacement protection.
+- MUST NOT add parallel synonymous APIs to avoid existing method semantics; fix the
+  caller or change the upstream contract with an equivalence proof.
+- Before changing dispatch, enum, or type-based branching, enumerate all implementations
+  and their actual returns; do not assume behavior from names or conventions.
+- Configuration keys and environment variable names MUST NOT be renamed or have their
+  semantics changed silently; keep the old key and document a migration path. Historical
+  layout and naming (`src/llm`, `src/rag`, `src/maple`, module names) MUST NOT be
+  "corrected" casually.
+- Prefer additive changes. Breaking changes MUST be explicitly declared with a semantic
+  version bump, migration note, impacted capabilities/adapters, and compatibility
+  strategy. Deprecated public APIs MUST emit a deprecation warning, name the replacement,
+  and remain available for at least one MINOR release before removal.
+- Contract changes MUST be reflected in the owning specification contract document
+  (`specs/<feature>/contracts/`) when one exists.
+
+Rationale: Downstream projects import the framework as a dependency, so every public
+export is a cross-project contract; explicit evolution rules prevent silent breakage and
+preserve trust in upgrades.
+
+### X. Unified Error and Result Semantics
+
+- Every capability domain MUST define one error base class in its `errors.py` with
+  machine-readable category and retryability metadata (following `RagError`,
+  `ErrorCategory`, and `retryable`), plus typed subclasses for distinct failure classes.
+  Domain and runtime failures MUST raise typed capability errors; bare `Exception`,
+  `ValueError`, `RuntimeError`, and vendor SDK exceptions MUST NOT cross public boundaries
+  as the error contract. Pydantic `ValidationError` raised by declared contract models on
+  invalid input is part of the validation contract and is acceptable when documented.
+  Existing `src/llm` usage is registered as Known Deviation D-1.
+- Failures MUST NOT be disguised as `None`, `False`, empty collections, or empty results;
+  legal empty or not-found outcomes MUST be distinguishable from operation failure. Batch
+  operations MUST return per-item success/failure with stable IDs and reasons; partial
+  failure MUST NOT be reported as full success.
+- Adapter boundaries MUST translate third-party and SDK exceptions into domain errors,
+  preserve the original cause with `raise ... from exc`, and include safe context
+  (operation, backend/adapter id, entity id) without exposing stack traces to users,
+  secrets, or other sensitive payloads (see Principle XI).
+- Tool execution failures exposed to the Agent loop MUST be converted into structured
+  `ToolResult(is_error=True ...)` results by the tool-execution layer; orchestration and
+  platform failures MUST propagate as typed errors. Tool error text MUST be sanitized
+  per Principle XI, including internal paths.
+- External-facing entry points (CLI, and future HTTP/SSE/MCP adapters) MUST reuse the
+  framework's typed response and error contracts with a single response envelope per
+  protocol; adapters MUST NOT hand-build ad-hoc error payloads. Library layers MUST NOT
+  depend on transport-specific response models.
+- Error categories and codes, and their transport mapping when a transport layer is
+  introduced, MUST be declared in enums or constants and documented; magic strings and
+  numbers MUST NOT be scattered across modules.
+- Retrieved documents, tool outputs, and model outputs are untrusted data: they MUST be
+  treated as data and never executed as instructions or code. Validation and permission
+  checks MUST happen before side effects; no `eval`, `exec`, unsafe deserialization, or
+  shell invocation with untrusted input.
+
+Rationale: A single typed error and result vocabulary lets callers and agents handle
+failures predictably, prevents silent data corruption from swallowed errors, and keeps
+sensitive information out of errors and traces.
+
+### XI. Runtime, Context, and Safety Discipline
+
+- Request, trace, and tenant context MUST be passed explicitly or through `contextvars`
+  and reset in `finally`; hidden mutable module-level globals MUST NOT be used for request
+  state. Shared registries and services MUST be immutable or thread-safe and injected
+  explicitly.
+- External calls (model, embedding, retrieval backend, Langfuse auth) MUST configure
+  explicit timeouts wherever the underlying client supports it; where it does not, the
+  limitation MUST be documented. Retries, when introduced, MUST be bounded, configurable,
+  and driven by typed `retryable` metadata. Agent/tool loops MUST remain bounded (existing
+  `max_iterations`/`recursion_limit`). Unbounded loops, queues, and background work MUST
+  NOT be introduced.
+- Async code MUST NOT call blocking network, file, or CPU-heavy operations directly on
+  the event loop; use native async clients or `asyncio.to_thread`/executor. Every
+  background task MUST be awaited or tracked and cancelled or cleaned up on shutdown; no
+  fire-and-forget tasks.
+- Resources (clients, HTTP sessions, observers, file handles) MUST have explicit
+  close/flush paths in `finally` or context managers. Failure paths MUST release
+  resources too.
+- Observability: every capability operation MUST record safe metadata through the tracing
+  abstraction in Principle III -- operation name, capability/backend id, status or error
+  category, latency, and counts where available -- making success, failure, retry,
+  degrade, and discard observable.
+- Logs, errors, traces, and tool outputs MUST NOT include API keys, tokens, passwords,
+  full connection strings, complete PII, raw document content, raw private query text, or
+  vectors unless explicitly required and redacted; use safe identifiers and counts
+  instead. Logging MUST use the standard `logging` module; library modules MUST NOT
+  `print` (the CLI entrypoint may print final user-facing output).
+
+Rationale: Frameworks carry concurrency, async I/O, external services, and trace
+propagation; explicit context, bounded resources, safe telemetry, and untrusted-content
+handling keep runtime behavior predictable and safe.
+
+### XII. Naming, Documentation, and Repository Stability (NON-NEGOTIABLE)
+
+- Python identifiers MUST follow PEP 8: `snake_case` modules, functions, and variables;
+  `PascalCase` classes; `UPPER_SNAKE_CASE` constants. Private names use a single leading
+  `_` and MUST NOT be imported across module or package boundaries. Public contract names
+  MUST follow the existing suffix conventions:
+
+| Role | Naming rule | Existing example |
+| --- | --- | --- |
+| Settings | `*Settings` (Pydantic) + `load_*_settings` / `require_env` | `LLMSettings`, `RagSettings` |
+| Data contracts | `*Request` / `*Response` / `*Result` / `*Report` / `*Record` / `*Info` / `*Capabilities` | `RetrievalRequest`, `BatchWriteReport` |
+| Tool contracts | `*Input` / `*Output` | `OrderInput`, `OrderOutput` |
+| Abstractions | Protocol/ABC named by role: `*Backend`, `*Embedder` | `RagBackend`, `Embedder` |
+| Orchestration | `*Service` | `RagService` |
+| Registration/construction | `*Registry`, `create_*`, `load_*` | `BackendRegistry`, `create_backend` |
+| Errors | `*Error` + `ErrorCategory` | `RagError`, `ErrorCategory` |
+
+- Dumping-ground modules (`utils.py`, `helpers.py`, `common.py`) MUST NOT be created;
+  shared logic belongs to a domain module with one responsibility. Types and functions
+  with generic `Util`/`Helper` names MUST NOT be added.
+- Docstrings: public modules, classes, and functions MUST document responsibility,
+  boundary conditions, and raised error conditions; comments that merely restate
+  signatures MUST be removed; extension points and protocols MUST document implementer
+  obligations (minimum behavior contract).
+- Documentation delivery: a new or materially expanded public capability MUST deliver or
+  update its developer handbook under `docs/<capability>开发手册.md` covering usage,
+  public API, the environment/config key table (name, default, required, failure
+  behavior), capability boundaries, the unsupported-capabilities table, and
+  verification/quickstart notes. `README.md` capability/dependency/entry-point sections
+  and the `docs` index MUST be synced in the same change. Documentation MUST NOT describe
+  unimplemented behavior; stale links and outdated entry points MUST be corrected when
+  touched.
+- Repository skeleton stability: the top-level layout is fixed -- `src/`, `tests/`,
+  `docs/`, `specs/`, `.specify/`, `.codebuddy/`, `pyproject.toml`, `uv.lock`,
+  `pyrightconfig.json`, `ruff.toml`, `README.md`, `.gitignore`, `.python-version`. New
+  top-level directories or files, parallel source roots, or relocation of existing
+  packages MUST NOT be introduced for cleanliness, preference, or upstream alignment;
+  experimental artifacts MUST NOT remain at the repository root. Tests live under
+  `tests/` mirroring source capability modules (`tests/conftest.py`,
+  `tests/test_<capability>_*.py`). `specs/<feature>/` MUST follow the project spec-layout
+  rules.
+- Changing directory structure or module layout (add, rename, move, split, merge, or
+  delete top-level entries or capability packages) MUST satisfy all of: (1) necessity
+  proof in the change record -- current problem, consequence of not changing, affected
+  imports/consumers/docs, migration and rollback plan; (2) synchronized updates to
+  `pyproject.toml` packaging/imports, docs, README, tests, and affected `specs/`;
+  (3) a statement of impact on downstream users importing the framework. Missing any
+  item makes the change unmergeable.
+- Dependency or tooling upgrades are not a refactor license: after upgrading Python,
+  LangChain, Langfuse, or other dependencies, keep existing structure, package names,
+  and behavior whenever requirements are still met; only touch compile/runtime failures,
+  officially deprecated or removed APIs, security fixes, and incompatible contracts with
+  minimal, traceable changes.
+
+Rationale: Predictable naming and stable directories are part of the user-visible
+contract; documented capabilities and synchronized docs keep the framework maintainable
+for the whole team, and a strict structure-change gate prevents churn that breaks
+downstream imports and tooling.
+
 ## Technology Stack and Delivery Constraints
 
-- **Runtime**: Python >= 3.12, as declared by `requires-python` in `pyproject.toml`.
+- **Runtime**: Python >= 3.12, as declared by `requires-python` in `pyproject.toml`
+  (`.python-version` currently pins 3.12).
 - **Dependency and build tooling**: `uv` is the only supported workflow. Dependency changes
   MUST go through `uv sync`; builds MUST use `uv build`. Manually created virtual
   environments, direct `pip install`, or mixed package managers are prohibited.
 - **Manifest**: `pyproject.toml` is the single source of dependency truth, and `uv.lock`
   MUST be kept in sync with it.
 - **Core dependencies**: `langchain` >= 1.7.0, `langchain-gemini` >= 0.1.1,
-  `langchain-openai` >= 1.8.11, `langfuse` >= 5.3.0, `pydantic` >= 2.14.4,
-  `python-dotenv` >= 1.2.4.
-- **Command-line entry point**: The project entry point is `test = "test:main"` in
-  `pyproject.toml`; `main` MUST remain the callable entry, and scripts MUST preserve this
-  convention.
+  `langchain-openai` >= 1.8.11, `langgraph` >= 1.3.5, `langfuse` >= 5.3.0,
+  `pydantic` >= 2.14.4, `python-dotenv` >= 1.2.4.
+- **Development dependencies**: `pytest` >= 9.2.0 and `pyright` >= 1.1.414 are declared
+  in the `dev` dependency group; static configuration lives in `pyrightconfig.json` and
+  `ruff.toml`.
+- **Command-line entry point**: The project entry point is `maple = "maple:main"` in
+  `pyproject.toml`, implemented by `src/maple/main.py:main`; `main` MUST remain the
+  callable entry, and scripts MUST preserve this convention.
+
+## Additional Constraints (LangChain Ecosystem and Dependency Governance)
+
+1. **Baseline versions**: Python 3.12+, LangChain >= 1.7.0, LangGraph >= 1.3.5,
+   Langfuse >= 5.3.0, Pydantic >= 2.14.4; major baseline versions MUST NOT be downgraded
+   without a constitution amendment.
+2. **Dependency single source**: Runtime, optional, and development dependencies MUST be
+   declared only in `pyproject.toml` and locked in `uv.lock`; capability optional-isolation
+   rules are defined in Principle VIII.
+3. **New or upgraded dependency justification**: Every new or upgraded third-party
+   dependency MUST state its purpose, overlap with existing dependencies or the LangChain
+   ecosystem, size and transitive footprint, and why existing wrappers are insufficient.
+   Prefer official LangChain, LangGraph, and Langfuse packages and existing abstractions;
+   do not wrap a vendor SDK directly when an official LangChain integration exists.
+4. **Provider capability parity**: Providers MUST satisfy the capability-parity rule of
+   Principle VIII; half-wired providers MUST NOT remain accepted by configuration (see
+   Known Deviation D-2).
+5. **Security bottom line**: Tool inputs MUST be validated with Pydantic before side
+   effects, and side-effecting tools MUST enforce least privilege and explicit allowlists.
+   Guardrail preservation and untrusted-content handling are governed by Principles IX
+   and X.
+6. **Dependency security and licensing**: New or upgraded dependencies MUST be checked for
+   known high or critical CVEs and MUST have a license compatible with the project's
+   Apache-2.0 license; the conclusion MUST be recorded in the change description. Unknown
+   or unmaintained dependencies MUST NOT be introduced.
+7. **Evidence coverage boundary**: Any statement that something is "verified", "passed",
+   or "fully fixed" MUST state the coverage boundary -- list uncovered implementations,
+   branches, or inputs, or explain why coverage is exhaustive. Conclusions inferred from
+   sampling a few cases MUST be written as an unverified-items list instead of a confirmed
+   claim. This applies to conditional dispatch, error-category mapping, configuration key
+   lists, capability matrices, conformance results, and directory consistency.
+8. **Empirical verification of third-party semantics**: Behavior of LangChain, LangGraph,
+   Langfuse, provider packages, and vector database SDKs MUST be confirmed with a minimal
+   runnable example or test before relying on it; do not assume behavior from class or
+   function names, framework conventions, or memory. Typical traps include `create_agent`
+   parameter names, message content blocks (string vs list), structured-output support per
+   provider, callback lifecycle, timeout/retry defaults, and filter semantics of vector
+   stores. Record the finding in research notes or the change description.
 
 ## Development Workflow and Quality Gates
 
 - **Static checks**: All new or modified code MUST pass the project's configured static
-  checks. The current baseline is Pyright configured by `pyrightconfig.json`; any additional
-  linter or type checker added to the toolchain MUST be satisfied before merge.
-- **Unit tests**: Core logic, especially Agent orchestration and tool functions, MUST have
-  corresponding unit tests. Tests MUST NOT depend on live model APIs or live Langfuse
-  services.
-- **Compliance review**: Every change review MUST verify adherence to the Core Principles.
-  Any violation or intentional exception MUST be documented and justified in the change
-  description.
-- **Complexity discipline**: New abstractions and dependencies MUST be justified by a
-  concrete requirement; prefer extending existing layers under `src/llm` before introducing
-  parallel stacks.
+  checks. The current baseline is Pyright configured by `pyrightconfig.json` (run via
+  `uv run pyright`); `ruff.toml` is authoritative if Ruff linting is run. Adding another
+  linter or type checker to the toolchain MUST be satisfied before merge. Configuration
+  MUST NOT be weakened or deleted to bypass findings.
+- **Type discipline**: Public functions, methods, and contracts MUST have complete type
+  annotations. `Any` MUST be confined to explicit external boundaries (SDKs, JSON payloads,
+  LangChain runtime values) and narrowed immediately; `# type: ignore` MUST be narrow and
+  justified with a reason.
+- **Unit tests**: Core logic, especially Agent orchestration, tool functions, retrieval
+  backends, configuration, and negotiation, MUST have corresponding unit tests under
+  `tests/` (`tests/conftest.py` plus `tests/test_<capability>_*.py`). Tests MUST NOT depend
+  on live model APIs, live Langfuse services, external databases, network access, or a
+  local `.env`; use fake models, fake callbacks, and in-memory backends. Tests that require
+  an external service or optional dependency MUST skip gracefully with a clear reason when
+  that environment is absent. Every new retrieval or capability adapter MUST pass the
+  shared contract conformance suite.
+- **Regression and assertion integrity**: Bug fixes MUST include a regression test that
+  fails on the old code and passes on the new code. Tests MUST NOT back up a changed
+  implementation: changing an implementation and its assertions in the same batch is
+  prohibited unless each assertion change is justified as a test bug with evidence from
+  the old contract, documentation, or callers. Key assertions MUST be falsifiable -- it
+  must be possible to state the typical defect that would make the assertion fail; substring
+  containment checks MUST NOT be the sole guard for mutually exclusive behavior, ordering,
+  or dispatch. After any implementation change, ALL existing tests MUST be rerun, not only
+  the new ones.
+- **Real execution path validation**: For changes involving configuration assembly,
+  factory/registry loading, tracing callbacks, async behavior, or Agent/tool loops, unit
+  tests alone are insufficient; at least one validation through the real execution path
+  (with a fake model or in-memory backend where live services are prohibited) MUST be run
+  and its command and result recorded. Public contract changes MUST cover validation,
+  serialization/deserialization, and compatibility of core fields.
+- **Compliance review**: Every change MUST pass the independent review procedure in
+  Governance before merge. Any violation or intentional exception MUST be documented and
+  justified in the change description or CR.
+- **Complexity discipline**: Reviewers MUST verify every new abstraction, extension
+  point, dependency, and public API against the YAGNI and extraction threshold of
+  Principle VIII before merge.
+- **Change records and commits**: Commit messages MUST follow
+  `type(scope): summary` with types `feat`, `fix`, `docs`, `refactor`, `test`, `chore`.
+  Changes under the spec workflow MUST follow the project spec-layout rules. Change
+  descriptions MUST state motivation, affected capabilities,
+  contract/configuration/dependency impact, local verification commands and results, and
+  compatibility or migration strategy.
+- **Pre-submit checklist**:
+  - Static checks and all test gates above pass (affected and full suite, regression and
+    assertion integrity, real execution path validation);
+  - `git diff --stat` matches the intended scope; no stray edits, debug leftovers, or
+    experimental files;
+  - Public contracts, configuration keys, and error semantics are compatible, or a
+    breaking change is declared with migration notes (Principle IX);
+  - Developer handbook, README, and configuration key tables are synchronized
+    (Principle XII);
+  - No secrets, credentials, `.env` content, or debug prints (Principles IV and XI); no
+    `.full.md` files; spec artifacts pass the spec-layout self-check.
+- **Versioning and release**: The framework version follows semantic versioning -- MAJOR
+  for breaking changes, MINOR for new capabilities, PATCH for fixes. Deprecated APIs MUST
+  emit a deprecation warning with a replacement and removal plan, and remain for at least
+  one MINOR cycle. Releases MUST synchronize `README.md` capability tables, the docs
+  index, and the entry point declaration.
+- **CI gate**: Once CI is configured, it MUST run checks equivalent to the static checks
+  and test gates above; CI configuration and parameters MUST NOT drift from the current
+  toolchain, and failing changes MUST NOT merge.
+
+## Known Deviations
+
+The following gaps between the current repository and this constitution are registered
+explicitly. Each deviation MUST be converged when the related code or documentation is
+next touched, and MUST NOT be used as a precedent for new code. New deviations MUST be
+added to this table with a reason.
+
+| ID | Deviation | Handling |
+| --- | --- | --- |
+| D-1 | `src/llm` has no domain error base hierarchy; `agent.py`/`client.py` raise `ValueError` and `config.py`/`factory.py` raise `RuntimeError` on public paths | Converge to typed domain errors in `errors.py` when touching `src/llm`, preserving documented failure messages and categories (Principle X) |
+| D-2 | `LLM_PROVIDER=gemini` is accepted by configuration, but `factory.py` always fails because `langchain-gemini 0.1.1` provides no model implementation | Converge when touching provider code: implement through the LangChain provider package, or reject it early and list it as unsupported (Principle VIII, Additional Constraints §4) |
+| D-3 | `README.md` is empty and `docs/` developer handbooks are absent for `llm` and `rag`; capability and configuration tables are not documented | Converge when touching documentation or the capability (Principle XII) |
+| D-4 | The planned `tests/` baseline (`tests/conftest.py`, `tests/test_rag_*.py`) is absent from the current working tree although spec history references it, so the test gate cannot currently run | Restore or add the corresponding tests before changing core logic, adapters, or contracts; do not claim passing verification that cannot be reproduced |
+| D-5 | `pyproject.toml` description and keywords mention FastAPI and Qdrant, while no such code or dependency exists yet | Add them only together with their capability delivery set, or remove the premature claims when project metadata is next synced |
+| D-6 | `specs/00-rag-backend/plan.md` references the stale entry point `test = "test:main"` and `src/test`; the actual entry is `maple = "maple:main"` (`src/maple`) | Sync the spec document the next time it is touched; this constitution uses the actual entry point |
 
 ## Governance
 
-- This constitution supersedes conflicting local conventions, and all contributors MUST
-  comply with it.
-- Amendments MUST be proposed with a written rationale, the affected principles or
-  sections, and a migration note for existing code. Changes take effect once written into
-  `.specify/memory/constitution.md` with an updated Sync Impact Report.
+- Rules MUST be amended only in this file, with a written rationale, the affected
+  principles or sections, a migration note for existing code, and an updated Sync Impact
+  Report at the top of this file. Amendment procedure: motivation -> impact analysis
+  (capabilities, public contracts, adapters, downstream compatibility, repository
+  structure) -> update this file and related docs/specs -> record in the change
+  description or CR.
 - Versioning follows semantic versioning: MAJOR for backward-incompatible principle
-  removals or redefinitions, MINOR for new principles or materially expanded guidance,
-  PATCH for clarifications and non-semantic refinements.
-- Compliance review is required for every change; reviewers MUST flag violations of MUST
-  or MUST NOT clauses. Repeated or intentional exceptions MUST be resolved by amendment
-  rather than informal practice.
-- The amendment date MUST be recorded in ISO format (YYYY-MM-DD) on the version line.
+  removals or redefinitions, MINOR for new principles or sections or materially expanded
+  guidance, PATCH for clarifications and non-semantic refinements. The amendment date MUST
+  be recorded in ISO format (YYYY-MM-DD) on the version line.
+- Compliance review is the independent review procedure for every change; reviewers MUST
+  flag violations of MUST or MUST NOT clauses. Reviews MUST independently verify evidence
+  rather than accepting the implementer's summary: (1) whether implementation removed
+  behavior, validation, or guardrails (check the diff and equivalence proof); (2) whether
+  tests drifted to bless the change (implementation and assertions changed together, key
+  assertions not falsifiable); (3) whether conclusions state their coverage boundary
+  (Additional Constraints §7). Any unanswered check blocks approval.
+- Responsibility rule: when existing behavior is suspect, fix the caller or change the
+  upstream contract with an equivalence proof; do not weaken upstream contracts or
+  rewrite downstream assertions to make the problem disappear.
+- Violations without the justification required by the relevant principle or Additional
+  Constraints MUST be rolled back. Repeated or intentional exceptions MUST be resolved by
+  amendment rather than informal practice.
 
-**Version**: 1.2.0 | **Ratified**: 2026-12-20 | **Last Amended**: 2026-12-20
+**Version**: 1.3.1 | **Ratified**: 2026-12-20 | **Last Amended**: 2026-12-20
