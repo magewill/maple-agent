@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from rag.contracts import RetrievedDocument
-from rag.fusion import reciprocal_rank_fusion
+from maple.rag.contracts import RetrievedDocument
+from maple.rag.fusion import reciprocal_rank_fusion
 
 
 def _doc(

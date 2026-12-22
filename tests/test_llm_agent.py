@@ -10,13 +10,13 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-from llm.agent import DEFAULT_MAX_ITERATIONS, AgentService, chat_with_tools
-from llm.contracts import (
+from maple.llm.agent import DEFAULT_MAX_ITERATIONS, AgentService, chat_with_tools
+from maple.llm.contracts import (
     ApprovalRequest,
     ChatRequest,
     SessionState,
 )
-from llm.errors import (
+from maple.llm.errors import (
     LLMAgentLimitError,
     LLMCancelledError,
     LLMError,
@@ -24,8 +24,8 @@ from llm.errors import (
     LLMStructuredOutputError,
     LLMValidationError,
 )
-from llm.session import InMemorySessionStore
-from llm.tools.registry import ToolRegistry, declare_tool
+from maple.llm.session import InMemorySessionStore
+from maple.llm.tools.registry import ToolRegistry, declare_tool
 
 from llm_fakes import ScriptedChatModel, make_ai_message
 
@@ -222,7 +222,7 @@ def test_agent_history_trim_bounded_and_no_orphan_tool_messages() -> None:
     state = store.load("s1")
     assert state is not None
     assert 1 <= len(state.messages) <= 4
-    from llm.messages import deserialize_messages
+    from maple.llm.messages import deserialize_messages
     from langchain_core.messages import ToolMessage
 
     messages = deserialize_messages(state.messages)
@@ -403,7 +403,7 @@ def test_arun_compiles_agent_off_event_loop_thread(
     import importlib
     import threading
 
-    agent_module = importlib.import_module("llm.agent")
+    agent_module = importlib.import_module("maple.llm.agent")
     original_create_agent = agent_module.create_agent
     recorded: list[int] = []
 

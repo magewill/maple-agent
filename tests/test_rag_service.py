@@ -6,9 +6,9 @@ from typing import Any
 
 import pytest
 
-from rag import service as service_module
-from rag.backends.memory import MemoryRagBackend
-from rag.contracts import (
+from maple.rag import service as service_module
+from maple.rag.backends.memory import MemoryRagBackend
+from maple.rag.contracts import (
     BackendCapabilities,
     BatchWriteFailure,
     BatchWriteReport,
@@ -22,7 +22,7 @@ from rag.contracts import (
     RetrievalRequest,
     RetrievedDocument,
 )
-from rag.errors import (
+from maple.rag.errors import (
     ErrorCategory,
     RagBackendError,
     RagCollectionNotFoundError,
@@ -33,7 +33,7 @@ from rag.errors import (
     RagUnsupportedCapabilityError,
     RagValidationError,
 )
-from rag.service import RagService
+from maple.rag.service import RagService
 
 _VECTOR = [1.0, 0.0, 0.0, 0.0]
 

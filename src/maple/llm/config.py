@@ -17,7 +17,7 @@ from pydantic import (
 
 from .errors import LLMConfigurationError
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 Provider = Literal["openai", "gemini"]
 
@@ -89,9 +89,22 @@ class LLMSettings(BaseModel):
         return value
 
 
+def _resolve_env_path() -> Path | None:
+    """定位 `.env`：源码/可编辑安装用仓库根，wheel 安装从当前工作目录向上查找。"""
+    if (PROJECT_ROOT / "pyproject.toml").is_file():
+        return PROJECT_ROOT / ".env"
+    for directory in (Path.cwd(), *Path.cwd().parents):
+        candidate = directory / ".env"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def load_env() -> None:
-    """显式加载项目根目录下的 .env 文件（允许文件不存在）。"""
-    _ = load_dotenv(PROJECT_ROOT / ".env")
+    """显式加载 `.env` 文件（允许文件不存在）。"""
+    env_path = _resolve_env_path()
+    if env_path is not None:
+        _ = load_dotenv(env_path)
 
 
 def require_env(name: str) -> str:

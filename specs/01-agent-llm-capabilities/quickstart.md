@@ -6,7 +6,7 @@
 
 ## 前置条件
 
-- 位于仓库根目录（含 `src/llm/`、`src/rag/`、`tests/`、`docs/`、`specs/01-agent-llm-capabilities/`）。
+- 位于仓库根目录（含 `src/maple/llm/`、`src/maple/rag/`、`tests/`、`docs/`、`specs/01-agent-llm-capabilities/`）。
 - 已安装 `uv`，依赖已同步（本次不新增依赖，必要时执行 `uv sync`）。
 - 无需网络、无需外部服务、无需 `.env` 文件；所有凭据环境变量均可为空。
 
@@ -17,11 +17,11 @@
 ```sh
 ls specs/01-agent-llm-capabilities/
 ls specs/01-agent-llm-capabilities/contracts/
-ls src/llm/ src/llm/providers/ src/llm/tools/
+ls src/maple/llm/ src/maple/llm/providers/ src/maple/llm/tools/
 ls tests/ docs/
 ```
 
-预期存在：`spec.md`、`plan.md`、`research.md`、`data-model.md`、`quickstart.md`、`contracts/llm-capability-contract.md`、`checklists/requirements.md`、`changes/INDEX.md`、`changes/CR-20261220-235010.md`、`history/README.md`；源码模块清单与 `plan.md` 中 `src/llm/` 结构一致；`tests/` 含 `conftest.py` 与 8 个恢复的 `test_rag_*.py`；`docs/` 含 `README.md`、`llm开发手册.md`、`rag开发手册.md`。
+预期存在：`spec.md`、`plan.md`、`research.md`、`data-model.md`、`quickstart.md`、`contracts/llm-capability-contract.md`、`checklists/requirements.md`、`changes/INDEX.md`、`changes/CR-20261220-235010.md`、`history/README.md`；源码模块清单与 `plan.md` 中 `src/maple/llm/` 结构一致；`tests/` 含 `conftest.py` 与 8 个恢复的 `test_rag_*.py`；`docs/` 含 `README.md`、`llm开发手册.md`、`rag开发手册.md`。
 
 ### 2. 运行恢复的 RAG 契约测试基线（D-4）
 
@@ -29,7 +29,7 @@ ls tests/ docs/
 uv run pytest tests/test_rag_*.py -q
 ```
 
-预期：全部通过（8 个文件，共 66 个用例），且未改动既有断言；验证共享 `src/llm/tracing.py` 与配置改动未破坏 RAG 行为。
+预期：全部通过（8 个文件，共 66 个用例），且未改动既有断言；验证共享 `src/maple/llm/tracing.py` 与配置改动未破坏 RAG 行为。
 
 ### 3. 运行新增 LLM / Agent 离线测试
 
@@ -82,7 +82,7 @@ uv run pytest
 4. **工具安全边界（US3）**：注册抛含内部路径/密钥异常的工具与超时工具，确认 `ToolRegistry.invoke` 返回 `ToolResult(is_error=True)` 且 `error_category` 为 `tool`/`timeout`，输出与追踪中不含敏感文本；未声明副作用的工具不直接执行（进入审批）；显式只读工具可直接执行；策略拒绝工具直接调用抛 `LLMToolPermissionError`。
 5. **流式与异步（US4）**：用支持增量块与异步方法的假模型运行 `stream_chat`/`stream_agent`，确认事件顺序为文本增量 / 工具开始 / 工具结果 / 完成（或审批暂停时为待审批事件），聚合结果与服务层一致；不支持流式的提供方替身在输出任何事件前抛 `LLMUnsupportedCapabilityError`；取消异步任务或关闭生成器后确认后续不再产生事件且追踪标记取消状态。
 6. **可观测性（US5）**：在无 Langfuse 凭据环境运行全部能力，确认空操作降级；使用测试替身追踪/捕获记录确认成功、失败、等待审批、工具调用均产生包含操作类型、状态、错误类别/可重试、耗时与适用标识的记录；默认 `LLM_TRACE_CONTENT=false` 时记录不含消息正文，开启为 `true` 后密钥值被脱敏屏蔽。
-7. **兼容与示例（US7）**：以 `ChatRequest(prompt="...", history=[...])` 调用既有 `chat`/`chat_structured`/`chat_with_tools`（只读工具）确认工作；确认 `maple = "maple:main"` 入口在假模型/无真实凭据场景下按预期快速失败或完成审批恢复演示（不新增真实网络调用）；核对 `docs/llm开发手册.md` 配置表、错误表、不支持能力表与实现一致。
+7. **兼容与示例（US7）**：以 `ChatRequest(prompt="...", history=[...])` 调用既有 `chat`/`chat_structured`/`chat_with_tools`（只读工具）确认工作；确认 `maple = "maple.main:main"` 入口在假模型/无真实凭据场景下按预期快速失败或完成审批恢复演示（不新增真实网络调用）；核对 `docs/llm开发手册.md` 配置表、错误表、不支持能力表与实现一致。
 
 ### 7. 检查文档与规格维护规则
 

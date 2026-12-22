@@ -2,7 +2,7 @@
 
 **Feature**: `002-rag-backend-interface` | **Date**: 2026-12-20 | **Plan**: [plan.md](./plan.md)
 
-本文件定义 `src/rag/` 的领域实体、字段、校验规则与关系。所有对外实体均为 Pydantic v2 冻结模型（`ConfigDict(frozen=True)`；含浮点字段的模型同时设置 `allow_inf_nan=False`），枚举使用 `StrEnum`。字段说明面向实现与测试验收，不替代公共契约文档 [contracts/rag-backend-contract.md](./contracts/rag-backend-contract.md)。
+本文件定义 `src/maple/rag/` 的领域实体、字段、校验规则与关系。所有对外实体均为 Pydantic v2 冻结模型（`ConfigDict(frozen=True)`；含浮点字段的模型同时设置 `allow_inf_nan=False`），枚举使用 `StrEnum`。字段说明面向实现与测试验收，不替代公共契约文档 [contracts/rag-backend-contract.md](./contracts/rag-backend-contract.md)。
 
 ## 枚举
 
@@ -234,7 +234,7 @@
 - `RetrievalRequest` → 1 个 `MetadataFilter`（可选）→ 1 : N `FilterCondition`；经能力协商得到 1 个 `RetrievalPlan`；执行产生 1 个 `RetrievalResult` → N 个 `RetrievedDocument`。
 - `BatchWriteReport` → N 个 `BatchWriteFailure`；`DeleteResult` 由删除操作产生。
 - `ConformanceReport` → N 个 `ConformanceCheckResult`；通过调用 `RagBackend` 公共方法产生。
-- 所有服务层操作产生追踪记录（沿用 `llm.tracing.trace`），不新增持久化实体。
+- 所有服务层操作产生追踪记录（沿用 `maple.llm.tracing.trace`），不新增持久化实体。
 
 ## 状态与语义转换
 

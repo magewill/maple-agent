@@ -8,27 +8,24 @@ import pytest
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-from llm.agent import AgentService
-from llm.contracts import ChatRequest, ToolDeclaration, ToolPolicy
-from llm.errors import (
+from maple.llm.agent import AgentService
+from maple.llm.contracts import ChatRequest, ToolDeclaration, ToolPolicy
+from maple.llm.errors import (
     LLMDuplicateToolError,
     LLMErrorCategory,
     LLMToolNotFoundError,
     LLMToolPermissionError,
     LLMValidationError,
 )
-from llm.tools import (
+from maple.llm.tools.after_sales import (
     AfterSalesQueryInput,
     AfterSalesRequestInput,
-    OrderInput,
-    ToolRegistry,
-    WeatherInput,
     create_after_sales_request,
-    declare_tool,
-    get_weather,
     query_after_sales,
-    query_order,
 )
+from maple.llm.tools.order import OrderInput, query_order
+from maple.llm.tools.registry import ToolRegistry, declare_tool
+from maple.llm.tools.weather import WeatherInput, get_weather
 
 from llm_fakes import ScriptedChatModel, make_ai_message
 
@@ -323,7 +320,7 @@ def test_custom_tool_adapter_registration_gets_policy_timeout_and_trace(
 
         yield _Obs()
 
-    monkeypatch.setattr("llm.tools.registry.trace", _fake_trace)
+    monkeypatch.setattr("maple.llm.tools.registry.trace", _fake_trace)
 
     @tool
     def custom(value: str) -> str:
@@ -348,7 +345,7 @@ def test_custom_tool_adapter_registration_gets_policy_timeout_and_trace(
 
 
 def test_ainvoke_cancellation_is_typed() -> None:
-    from llm.errors import LLMCancelledError
+    from maple.llm.errors import LLMCancelledError
 
     async def _scenario() -> None:
         registry = ToolRegistry([async_slow_tool], default_timeout_seconds=2.0)
@@ -389,7 +386,7 @@ def test_tool_errors_emit_sanitized_trace_span_with_retryable(
 
         yield _Obs()
 
-    monkeypatch.setattr("llm.tools.registry.trace", _fake_trace)
+    monkeypatch.setattr("maple.llm.tools.registry.trace", _fake_trace)
     registry = ToolRegistry([lookup, slow_tool], default_timeout_seconds=0.05)
     with pytest.raises(LLMToolNotFoundError):
         registry.invoke("missing-tool", {})

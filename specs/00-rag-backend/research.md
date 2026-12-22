@@ -4,13 +4,13 @@
 
 本文件记录实现方案的关键技术决策、依据与被否决的备选方案。所有未知项均依据 `spec.md` 的 Assumptions 与仓库现有约束关闭，无遗留 `[NEEDS CLARIFICATION]`。
 
-## Decision 1: 模块归属为独立领域包 `src/rag/`
+## Decision 1: 模块归属为独立领域包 `src/maple/rag/`
 
-- **Decision**: 新增顶层包 `src/rag/`，不放入 `src/llm/`，不修改既有 `src/llm` 与 `src/test`；追踪复用 `llm.tracing.trace`。
-- **Rationale**: 检索存储抽象与 Agent/模型调用是不同职责域。放入 `src/llm` 会让 LLM 域同时承担存储契约与多数据库适配职责，违反原则 VI/VII，也会让后续适配器与模型工厂相互耦合。复用 `llm.tracing.trace` 属于依赖共享抽象，符合原则 III/VII。
+- **Decision**: 新增顶层包 `src/maple/rag/`，不放入 `src/maple/llm/`，不修改既有 `src/maple/llm` 能力行为；追踪复用 `maple.llm.tracing.trace`。
+- **Rationale**: 检索存储抽象与 Agent/模型调用是不同职责域。放入 `src/maple/llm` 会让 LLM 域同时承担存储契约与多数据库适配职责，违反原则 VI/VII，也会让后续适配器与模型工厂相互耦合。复用 `maple.llm.tracing.trace` 属于依赖共享抽象，符合原则 III/VII。
 - **Alternatives considered**:
-  - 放在 `src/llm/rag/`：看似复用集中，但会使 `llm` 包职责混杂，并且后续数据库依赖容易污染 LLM 依赖面；仅追踪是真正共享的能力，通过抽象引用即可。
-  - 合并进 `src/llm/tools/`：工具定义域与存储后端域不同，会导致单文件承担多种职责，被原则 VII 禁止。
+  - 放在 `src/maple/llm/rag/`：看似复用集中，但会使 `llm` 包职责混杂，并且后续数据库依赖容易污染 LLM 依赖面；仅追踪是真正共享的能力，通过抽象引用即可。
+  - 合并进 `src/maple/llm/tools/`：工具定义域与存储后端域不同，会导致单文件承担多种职责，被原则 VII 禁止。
 
 ## Decision 2: 统一契约采用同步 `RagBackend` 协议 + Pydantic v2 数据模型
 
@@ -59,7 +59,7 @@
 
 - **Decision**:
   - `RagSettings` 由 `load_rag_settings()` 从环境变量加载：`RAG_BACKEND` 必填（去空白并小写规范化），`RAG_EMBEDDING_DIMENSION` 可选（正整数）；缺失/非法抛出 `RagConfigurationError` 并报出变量名。
-  - 适配器专属连接参数由适配器自己的配置加载负责，统一使用 `rag.config.require_env` 读取并报出缺失变量名；通用配置层不枚举数据库字段，从而支持任意新后端。
+  - 适配器专属连接参数由适配器自己的配置加载负责，统一使用 `maple.rag.config.require_env` 读取并报出缺失变量名；通用配置层不枚举数据库字段，从而支持任意新后端。
   - `BackendRegistry` 保存 `backend_id -> 懒加载 loader(settings) -> RagBackend`；`factory.py` 作为组合根仅登记内置后端的懒加载函数（内存后端在 loader 被调用时才 import 其模块）。`create_backend(settings, registry=None)` 解析未知后端时列出已注册 ID；loader 抛出 `ImportError`/`ModuleNotFoundError` 映射为 `RagMissingDependencyError`；创建后校验 `capabilities.backend_id` 与所选 ID 一致，否则 `RagConfigurationError`。
   - 不设置可变全局注册表；需要扩展注册时由调用方传入自定义 `BackendRegistry`，或在组合根 `factory.py` 增加一条懒加载登记，不修改契约、调用方或其他适配器。
 - **Rationale**: 满足 FR-012/FR-013/FR-014 与 SC-010；懒加载避免未启用后端的依赖缺失影响启动；无全局可变状态符合原则 VII 的显式接口通信要求。
@@ -86,7 +86,7 @@
 
 ## Decision 9: 契约一致性套件为框架无关可复用模块
 
-- **Decision**: `src/rag/conformance.py` 提供 `run_conformance(backend_factory, backend_id=None) -> ConformanceReport`，不依赖 pytest，也不访问网络。检查项覆盖：能力声明合法性（`backend_id` 匹配、模式非空、必须支持 `eq`、批量上限正数）、集合生命周期与集合不存在错误、空集合检索结果、幂等写入与重复 ID 覆盖、排序/分数范围 `[0,1]`、已声明模式检索、已声明过滤操作符（含 `eq`）、按 ID 删除含不存在 ID 幂等、过滤删除（若声明支持）以及清理创建的测试集合。每个检查独立捕获异常并记录结果；套件使用唯一集合名避免污染。测试层用 `tests/test_rag_conformance.py` 在 `memory` 后端上断言全部通过。
+- **Decision**: `src/maple/rag/conformance.py` 提供 `run_conformance(backend_factory, backend_id=None) -> ConformanceReport`，不依赖 pytest，也不访问网络。检查项覆盖：能力声明合法性（`backend_id` 匹配、模式非空、必须支持 `eq`、批量上限正数）、集合生命周期与集合不存在错误、空集合检索结果、幂等写入与重复 ID 覆盖、排序/分数范围 `[0,1]`、已声明模式检索、已声明过滤操作符（含 `eq`）、按 ID 删除含不存在 ID 幂等、过滤删除（若声明支持）以及清理创建的测试集合。每个检查独立捕获异常并记录结果；套件使用唯一集合名避免污染。测试层用 `tests/test_rag_conformance.py` 在 `memory` 后端上断言全部通过。
 - **Rationale**: 满足 FR-019 与 SC-003/SC-004；框架无关使未来适配器仓库或 CI 可直接调用，不强绑 pytest。
 - **Alternatives considered**:
   - 仅提供 pytest 用例文件：外部适配器复用成本高且强依赖测试框架版本。
@@ -95,14 +95,14 @@
 ## Decision 10: 追踪接入与安全记录策略
 
 - **Decision**: `RagService` 对 `ensure_collection`、`get_collection`、`delete_collection`、`list_collections`、`upsert`、`delete`、`retrieve` 全部使用 `with trace("rag.<operation>", input=...)`；输入仅记录后端 ID、集合名、操作计数、模式、top_k、过滤操作符数量、是否允许降级等安全元数据，禁止记录文档内容、查询原文、向量与密钥；输出记录结果计数、成功/失败数、实际执行模式、是否降级、耗时外的不敏感状态。追踪未配置时由既有 `trace` 自动退化为空操作。
-- **Rationale**: 满足 FR-017 与 SC-008；复用 `llm.tracing.trace` 避免平行追踪栈，符合原则 III/V。
+- **Rationale**: 满足 FR-017 与 SC-008；复用 `maple.llm.tracing.trace` 避免平行追踪栈，符合原则 III/V。
 - **Alternatives considered**:
-  - 在 `src/rag` 新建独立追踪模块/直连 Langfuse：违反原则 III 与 V。
+  - 在 `src/maple/rag` 新建独立追踪模块/直连 Langfuse：违反原则 III 与 V。
   - 记录完整文档/查询内容便于调试：可能泄露敏感数据，与约束冲突；后续如需内容审计应另行脱敏配置。
 
 ## Decision 11: 测试策略与离线保障
 
-- **Decision**: 全部为 `pytest` 单元测试；`tests/conftest.py` 的自动隔离夹具扩展为同时屏蔽 `rag.config.load_env` 并清理 `RAG_BACKEND`、`RAG_EMBEDDING_DIMENSION` 环境变量；使用测试替身后端验证部分失败、意外异常包装、能力不足、降级与追踪参数等场景。所有测试不依赖 `.env`、网络或外部服务；不新增依赖。
+- **Decision**: 全部为 `pytest` 单元测试；`tests/conftest.py` 的自动隔离夹具扩展为同时屏蔽 `maple.rag.config.load_env` 并清理 `RAG_BACKEND`、`RAG_EMBEDDING_DIMENSION` 环境变量；使用测试替身后端验证部分失败、意外异常包装、能力不足、降级与追踪参数等场景。所有测试不依赖 `.env`、网络或外部服务；不新增依赖。
 - **Rationale**: 满足宪法开发工作流与 FR-019/SC-004/SC-008/SC-009；保证本地与 CI 可重复。
 - **Alternatives considered**:
   - 启动真实数据库容器做单元测试：引入外部依赖、超出交付范围且违背离线单测约束。

@@ -7,10 +7,10 @@ import pytest
 from langchain_core.language_models import BaseChatModel
 from pydantic import SecretStr
 
-from llm.conformance import run_provider_conformance
-from llm.config import LLMSettings
-from llm.contracts import ProviderCapabilities
-from llm.errors import (
+from maple.llm.conformance import run_provider_conformance
+from maple.llm.config import LLMSettings
+from maple.llm.contracts import ProviderCapabilities
+from maple.llm.errors import (
     LLMAuthenticationError,
     LLMConfigurationError,
     LLMConnectionError,
@@ -23,15 +23,15 @@ from llm.errors import (
     LLMTimeoutError,
     LLMUnsupportedProviderError,
 )
-from llm.factory import (
+from maple.llm.factory import (
     create_builtin_provider_registry,
     create_llm,
     get_provider_capabilities,
 )
-from llm.provider import ProviderAdapter
-from llm.providers.gemini import GeminiProvider
-from llm.providers.openai import OpenAIProvider
-from llm.registry import ProviderRegistry
+from maple.llm.provider import ProviderAdapter
+from maple.llm.providers.gemini import GeminiProvider
+from maple.llm.providers.openai import OpenAIProvider
+from maple.llm.registry import ProviderRegistry
 
 
 def _settings(provider: str = "openai", *, timeout: float = 30.0) -> LLMSettings:
@@ -237,11 +237,11 @@ def test_custom_partial_provider_registration_and_capability_rejection() -> None
     from langchain_core.tools import tool
     from pydantic import BaseModel
 
-    from llm.agent import AgentService
-    from llm.client import chat, chat_structured, stream_chat
-    from llm.contracts import ChatRequest
-    from llm.errors import LLMUnsupportedCapabilityError
-    from llm.tools.registry import declare_tool
+    from maple.llm.agent import AgentService
+    from maple.llm.client import chat, chat_structured, stream_chat
+    from maple.llm.contracts import ChatRequest
+    from maple.llm.errors import LLMUnsupportedCapabilityError
+    from maple.llm.tools.registry import declare_tool
 
     from llm_fakes import ScriptedChatModel, make_ai_message
 
@@ -322,7 +322,7 @@ def test_unselected_adapter_missing_dependency_does_not_affect_active() -> None:
 def test_provider_conformance_reports_and_failure_isolation() -> None:
     from pydantic import SecretStr
 
-    from llm.conformance import run_provider_conformance
+    from maple.llm.conformance import run_provider_conformance
 
     registry = create_builtin_provider_registry()
     openai_report = run_provider_conformance("openai", registry=registry)
@@ -395,10 +395,10 @@ def test_openai_provider_requests_stream_usage() -> None:
 
 
 def test_timeout_capability_is_enforced_for_capabilities_and_registry() -> None:
-    from llm.agent import AgentService
-    from llm.client import chat
-    from llm.contracts import ChatRequest
-    from llm.errors import LLMUnsupportedCapabilityError
+    from maple.llm.agent import AgentService
+    from maple.llm.client import chat
+    from maple.llm.contracts import ChatRequest
+    from maple.llm.errors import LLMUnsupportedCapabilityError
 
     from llm_fakes import ScriptedChatModel, make_ai_message
 
@@ -442,7 +442,7 @@ def test_timeout_capability_is_enforced_for_capabilities_and_registry() -> None:
 
 
 def test_adapter_capabilities_and_classifier_failures_are_isolated() -> None:
-    from llm.errors import LLMConfigurationError
+    from maple.llm.errors import LLMConfigurationError
 
     registry = ProviderRegistry()
 

@@ -1,44 +1,25 @@
 <!--
 Sync Impact Report
-- Version change: 1.3.0 -> 1.3.1
-- Rationale: PATCH bump. Deduplicates normative rules introduced in 1.3.0 by
-  assigning a single owning section to each rule and replacing restatements with
-  cross-references. No principle, requirement, or MUST/MUST NOT obligation is
-  added, removed, or weakened.
+- Version change: 1.4.0 -> 1.4.1
+- Rationale: PATCH bump. Aligns layout paths, module-name examples, entry point
+  target, and Known Deviations with the 0.2.0 namespace migration to `maple.llm`
+  and `maple.rag` and the curated package facades. No principle, requirement, or
+  MUST/MUST NOT obligation is added, removed, or weakened.
 - Modified principles:
-  I. LangChain v1 Agent Standard (no-hardcoded model names/endpoints absorbed)
-  III. Langfuse v5 Observability (tracing abstraction covers all capabilities;
-       no-`.env` availability consolidated)
-  IV. Environment-Driven Configuration and Secrets Hygiene (duplicate items moved
-      to Principles III/VIII/XII; fail-fast wording consolidated)
-  VIII. LangChain-Ecosystem Business Base Framework (provider clients, `__init__`,
-        YAGNI, and capability-parity rules consolidated here; tracing clause points
-        to Principle III)
-  IX. Stable Public Contracts and Evolution (guardrail preservation clause covers
-      "to make tests pass")
-  X. Unified Error and Result Semantics (redaction details point to Principle XI)
-  XI. Runtime, Context, and Safety Discipline (removed duplicated tracing
-      degradation, flush, SDK, and redaction restatements)
-  XII. Naming, Documentation, and Repository Stability (spec-layout details
-       replaced by a reference to the project rule)
+  I, III, IV, VI, VII, VIII, IX, X, XII (path and module-name references only)
+- Modified sections:
+  Technology Stack and Delivery Constraints (entry point target is now
+  `maple = "maple.main:main"`; console command name remains `maple`)
+  Known Deviations (all previously registered deviations converged and cleared)
 - Added principles: none
 - Removed principles: none
-- Modified sections:
-  Additional Constraints (removed duplicate capability-completeness item §6;
-  slimmed provider-parity and security items to references; renumbered §7-§9 to
-  §6-§8)
-  Development Workflow and Quality Gates (Compliance review and Complexity
-  discipline now reference owning sections; pre-submit checklist trimmed to
-  operational checks with clause references; spec-layout details referenced)
-  Governance (removed duplicated single-source and compliance-review text;
-  review procedure now lives here and references Additional Constraints §7)
 - Added sections: none
-- Removed sections: Amendment History (redundant with this Sync Impact Report)
-- Migration note: No behavior or obligation change. Cross-references to Additional
-  Constraints shift: old §7 -> §6, old §8 -> §7, old §9 -> §8. Known Deviations
-  D-1..D-6 are unchanged except the D-1..D-3 handling text now references the owning
-  rules.
-- Follow-up TODOs: none (amendment date set to the current date)
+- Removed sections: none
+- Migration note: public package paths move under the `maple` namespace
+  (`maple.llm`, `maple.rag`); existing functional public contracts remain and
+  package initializers are curated facades (<= ~20 primary names). Entry point
+  target updates to `maple.main:main`.
+- Follow-up TODOs: none (amendment date set to 2026-12-22)
 -->
 
 # Maple Agent Framework Constitution
@@ -56,7 +37,7 @@ The project runs on Python >= 3.12 and LangChain >= 1.7.0.
 
 - Every Agent MUST be created through `create_agent` imported from `langchain.agents`.
 - Agent construction and execution MUST be centralized in the Agent domain module
-  (`src/llm/agent.py`). Business and feature modules MUST NOT call `create_agent` directly
+  (`src/maple/llm/agent.py`). Business and feature modules MUST NOT call `create_agent` directly
   or implement their own tool-calling loops.
 - The system prompt MUST be passed via the `system_prompt` parameter of `create_agent`.
 - Legacy v0.x `createReactAgent`, the v0.x `prompt` parameter, and other non-v1 Agent
@@ -88,7 +69,7 @@ standard makes contracts testable and prevents untyped data drift.
 - Underlying dependencies MUST satisfy Langfuse v5 minimums: Python >= 3.11,
   `langchain-core` >= 1, `openai` >= 1.0.
 - All tracing MUST flow through the project's tracing abstraction layer (currently
-  `src/llm/tracing.py`: `trace`, `build_callbacks`, `flush_tracing`) rather than scattering
+  `src/maple/llm/tracing.py`: `trace`, `build_callbacks`, `flush_tracing`) rather than scattering
   direct Langfuse SDK calls across capabilities or business logic.
 - Short-lived processes MUST call `flush_tracing()` before exit so buffered traces are not
   lost.
@@ -134,6 +115,29 @@ doubles without rewriting feature code.
 
 ### VI. Code Organization and Module Boundaries
 
+- **OOP-first design preference**: New source code MUST prefer object-oriented design
+  over procedural code: cohesive classes that encapsulate state and behavior, explicit
+  constructors, and small typed public methods. Services, orchestrators, adapters,
+  registries, and stores MUST be modeled as classes with explicit collaboration contracts
+  (Protocol/ABC, settings, registry, client) rather than as collections of free functions
+  operating on shared module state. Domain logic that holds state or coordinates
+  collaborators MUST likewise live in cohesive classes; stateless domain operations may
+  remain functions.
+- Classes MUST receive collaborators through constructor injection or explicit method
+  parameters and MUST NOT internally construct injectable dependencies or read hidden
+  module-level mutable globals (see Principle XI). Inheritance MUST be used for genuine
+  subtype/polymorphism contracts (for example `RagBackend` implementers), not for code
+  reuse without an is-a relationship; composition is preferred otherwise.
+- Module-level functions are allowed only for pure stateless operations, thin
+  construction/loading entry points such as `create_*` / `load_*` / `require_env`,
+  framework-required callbacks or tool functions (for example LangChain `@tool`
+  functions), and public functional contracts already declared by a capability. New
+  "function bag" modules that group unrelated stateless helpers without a cohesive class
+  MUST NOT be added.
+- Existing functional public contracts MUST NOT be wrapped in classes or rewritten solely
+  to satisfy the OOP preference; such refactors MUST preserve observable behavior and
+  public contracts (Principle IX) and MUST avoid single-use wrapper classes or extra
+  indirection (Principle VIII).
 - Every module, class, and function MUST have a single, clearly stated responsibility
   (Single Responsibility Principle) and one primary reason to change.
 - Source code MUST be organized by responsibility: each package or module under `src/`
@@ -153,7 +157,9 @@ doubles without rewriting feature code.
 
 Rationale: Responsibility-based organization keeps modules cohesive and independently
 testable, limits the blast radius of changes, and prevents monolithic files where unrelated
-concerns become tightly coupled and hard to evolve.
+concerns become tightly coupled and hard to evolve. OOP-first design keeps state
+encapsulated and dependencies explicit; it is a default for new code, not a mandate to
+rewrite existing contracts solely for style.
 
 ### VII. Domain-Oriented Module Organization
 
@@ -161,27 +167,37 @@ concerns become tightly coupled and hard to evolve.
   MUST NOT mix tools, data contracts, or logic from multiple unrelated business domains.
 - Each business domain MUST own a dedicated module or package that keeps its data
   contracts, tool definitions, and domain data access/logic together (for example,
-  `src/llm/tools/weather.py`, `src/llm/tools/order.py`,
-  `src/llm/tools/after_sales.py`).
+  `src/maple/llm/tools/weather.py`, `src/maple/llm/tools/order.py`,
+  `src/maple/llm/tools/after_sales.py`).
 - Adding a new business domain MUST add a new domain module and register/export it through
   the domain package aggregator; it MUST NOT append the new domain to an existing domain
   module or recreate a multi-domain `tools.py`.
 - Cross-domain calls MUST go through the providing domain's public typed functions or
   contracts. Modules MUST NOT read another domain's private (`_`-prefixed) state or
   duplicate another domain's models/data.
-- Package `__init__.py` files MUST only aggregate exports and MUST NOT contain business
-  logic.
+- Package `__init__.py` files own the minimal curated facade and MUST NOT contain
+  business logic. Only explicit imports of primary public entry points listed in `__all__`
+  may be re-exported; detail symbols MUST be imported from the owning submodule (for
+  example `from maple.rag.errors import RagError`, `from maple.llm.contracts import ChatRequest`).
+- A package initializer MUST NOT become an export warehouse: blanket `from .x import *`,
+  dynamically computed `__all__`, and re-exporting every class, error, constant, event,
+  or helper in the package are prohibited. Keep each package `__init__.py` to a curated
+  facade of at most about 20 exported names; packages needing a wider public surface MUST
+  keep the additional symbols available only from their owning submodules (existing
+  oversized facades are tracked in Known Deviations D-7).
 - Functional domains MUST likewise be split into dedicated modules: Agent orchestration
-  (`src/llm/agent.py`), base chat/structured invocation (`src/llm/client.py`), message
-  conversion and trace serialization (`src/llm/messages.py`), tool registration/execution
-  (`src/llm/tools/registry.py`), configuration (`src/llm/config.py`,
-  `src/llm/factory.py`), and tracing (`src/llm/tracing.py`).
+  (`src/maple/llm/agent.py`), base chat/structured invocation (`src/maple/llm/client.py`), message
+  conversion and trace serialization (`src/maple/llm/messages.py`), tool registration/execution
+  (`src/maple/llm/tools/registry.py`), configuration (`src/maple/llm/config.py`,
+  `src/maple/llm/factory.py`), and tracing (`src/maple/llm/tracing.py`).
 - Domain modules MUST depend on shared abstractions (Pydantic contracts, tool registry,
   tracing) rather than on each other's implementation details or vendor SDK internals.
 
 Rationale: Domain-oriented boundaries keep each business capability cohesive and
 independently testable, prevent a shared tools file from becoming a monolith, and make
-cross-domain dependencies explicit and typed.
+cross-domain dependencies explicit and typed. A minimal `__init__.py` facade keeps package
+entry points readable and avoids a maintenance-heavy export list that must change for every
+new symbol.
 
 ### VIII. LangChain-Ecosystem Business Base Framework (NON-NEGOTIABLE)
 
@@ -191,7 +207,7 @@ single-scenario application. Capabilities are delivered as independent, composab
 packages that business projects consume selectively.
 
 - Framework capabilities MUST be organized as capability packages under `src/` (currently
-  `src/llm` for model/agent/tool orchestration and `src/rag` for retrieval backends; the
+  `src/maple/llm` for model/agent/tool orchestration and `src/maple/rag` for retrieval backends; the
   application and entry layer is `src/maple`). Each capability package MUST be
   independently importable, testable, and replaceable without importing the entry layer
   or another capability's private internals.
@@ -200,13 +216,13 @@ packages that business projects consume selectively.
   abstract interfaces (`backend.py`, `embedding.py`); then concrete adapters or
   implementations in a dedicated subpackage (`backends/`, `tools/`); then orchestration
   services (`service.py`, `agent.py`); then registry and factory wiring (`registry.py`,
-  `factory.py`). The entry layer (`src/maple`) only assembles capabilities and MUST NOT
+  `factory.py`). The entry layer (`src/maple/main.py`) only assembles capabilities and MUST NOT
   contain reusable capability logic.
 - Dependency direction MUST point from orchestration and adapters toward abstractions and
   shared contracts. Core contracts, errors, and protocols MUST NOT import adapters, vendor
   SDKs, or the entry layer. Capabilities MUST NOT import another capability's private
   (`_`-prefixed) state; cross-capability use MUST go through the provider's public typed
-  exports or a shared abstraction such as `src/llm/tracing.py`.
+  exports or a shared abstraction such as `src/maple/llm/tracing.py`.
 - Every replaceable capability MUST ship the same plug-in contract set: typed Pydantic
   contracts, typed error hierarchy, settings/config loader, protocol/interface, registry
   plus construction factory, reference implementation, reusable conformance checks, and a
@@ -219,10 +235,12 @@ packages that business projects consume selectively.
   dependencies MUST surface as typed configuration/missing-dependency errors that name the
   dependency, never as an import crash or a silent fallback.
 - Each capability MUST expose one public facade through its package `__init__.py` and
-  `__all__`; package initializers follow Principle VII and MUST NOT import optional
-  adapters eagerly. There MUST be exactly one mechanism per capability (one agent
-  orchestration path, one tool registry, one retrieval contract); parallel stacks or
-  duplicate abstractions MUST NOT be introduced.
+  `__all__`; the facade MUST stay minimal and curated per Principle VII, with the full
+  public API remaining in owning submodules (for example `maple.llm.contracts`, `maple.llm.errors`,
+  `maple.rag.backends.memory`), and package initializers MUST NOT import optional adapters
+  eagerly. There MUST be exactly one mechanism per capability (one agent orchestration
+  path, one tool registry, one retrieval contract); parallel stacks or duplicate
+  abstractions MUST NOT be introduced.
 - The framework MUST reuse LangChain ecosystem building blocks instead of reimplementing
   them: Agent construction, messages, tools, callbacks, and model abstractions come from
   LangChain/LangGraph; tracing follows Principles III and XI. Domain contracts that
@@ -276,7 +294,7 @@ orchestration logic.
   and their actual returns; do not assume behavior from names or conventions.
 - Configuration keys and environment variable names MUST NOT be renamed or have their
   semantics changed silently; keep the old key and document a migration path. Historical
-  layout and naming (`src/llm`, `src/rag`, `src/maple`, module names) MUST NOT be
+  layout and naming (`src/maple/llm`, `src/maple/rag`, `src/maple`, module names) MUST NOT be
   "corrected" casually.
 - Prefer additive changes. Breaking changes MUST be explicitly declared with a semantic
   version bump, migration note, impacted capabilities/adapters, and compatibility
@@ -298,7 +316,7 @@ preserve trust in upgrades.
   `ValueError`, `RuntimeError`, and vendor SDK exceptions MUST NOT cross public boundaries
   as the error contract. Pydantic `ValidationError` raised by declared contract models on
   invalid input is part of the validation contract and is acceptable when documented.
-  Existing `src/llm` usage is registered as Known Deviation D-1.
+  Existing `src/maple/llm` usage is registered as Known Deviation D-1.
 - Failures MUST NOT be disguised as `None`, `False`, empty collections, or empty results;
   legal empty or not-found outcomes MUST be distinguishable from operation failure. Batch
   operations MUST return per-item success/failure with stable IDs and reasons; partial
@@ -434,7 +452,7 @@ downstream imports and tooling.
 - **Development dependencies**: `pytest` >= 9.2.0 and `pyright` >= 1.1.414 are declared
   in the `dev` dependency group; static configuration lives in `pyrightconfig.json` and
   `ruff.toml`.
-- **Command-line entry point**: The project entry point is `maple = "maple:main"` in
+- **Command-line entry point**: The project entry point is `maple = "maple.main:main"` in
   `pyproject.toml`, implemented by `src/maple/main.py:main`; `main` MUST remain the
   callable entry, and scripts MUST preserve this convention.
 
@@ -544,19 +562,7 @@ downstream imports and tooling.
 
 ## Known Deviations
 
-The following gaps between the current repository and this constitution are registered
-explicitly. Each deviation MUST be converged when the related code or documentation is
-next touched, and MUST NOT be used as a precedent for new code. New deviations MUST be
-added to this table with a reason.
-
-| ID | Deviation | Handling |
-| --- | --- | --- |
-| D-1 | `src/llm` has no domain error base hierarchy; `agent.py`/`client.py` raise `ValueError` and `config.py`/`factory.py` raise `RuntimeError` on public paths | Converge to typed domain errors in `errors.py` when touching `src/llm`, preserving documented failure messages and categories (Principle X) |
-| D-2 | `LLM_PROVIDER=gemini` is accepted by configuration, but `factory.py` always fails because `langchain-gemini 0.1.1` provides no model implementation | Converge when touching provider code: implement through the LangChain provider package, or reject it early and list it as unsupported (Principle VIII, Additional Constraints §4) |
-| D-3 | `README.md` is empty and `docs/` developer handbooks are absent for `llm` and `rag`; capability and configuration tables are not documented | Converge when touching documentation or the capability (Principle XII) |
-| D-4 | The planned `tests/` baseline (`tests/conftest.py`, `tests/test_rag_*.py`) is absent from the current working tree although spec history references it, so the test gate cannot currently run | Restore or add the corresponding tests before changing core logic, adapters, or contracts; do not claim passing verification that cannot be reproduced |
-| D-5 | `pyproject.toml` description and keywords mention FastAPI and Qdrant, while no such code or dependency exists yet | Add them only together with their capability delivery set, or remove the premature claims when project metadata is next synced |
-| D-6 | `specs/00-rag-backend/plan.md` references the stale entry point `test = "test:main"` and `src/test`; the actual entry is `maple = "maple:main"` (`src/maple`) | Sync the spec document the next time it is touched; this constitution uses the actual entry point |
+当前无登记的已知偏差；曾登记的 D-1 至 D-7 均已随 0.2.0 命名空间迁移、精简 facade 与既有修复收敛。
 
 ## Governance
 
@@ -584,4 +590,4 @@ added to this table with a reason.
   Constraints MUST be rolled back. Repeated or intentional exceptions MUST be resolved by
   amendment rather than informal practice.
 
-**Version**: 1.3.1 | **Ratified**: 2026-12-20 | **Last Amended**: 2026-12-20
+**Version**: 1.4.1 | **Ratified**: 2026-12-20 | **Last Amended**: 2026-12-22

@@ -1,21 +1,19 @@
 [project]
 name = "maple"
-version = "0.1.0"
-description = "Maple Agent Framework — 基于 LangChain + FastAPI + Qdrant + Langfuse 的 Agent 基座框架"
+version = "0.2.0"
+description = "Maple Agent Framework — 基于 LangChain v1 + LangGraph + Langfuse 的可复用 Agent 与 RAG 能力基座框架"
 readme = "README.md"
 authors = [
     { name = "塵子曦", email = "britton@126.com" }
 ]
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
-keywords = ["agent", "llm", "langchain", "langgraph", "fastapi", "qdrant", "langfuse", "rag"]
+keywords = ["agent", "llm", "langchain", "langgraph", "langfuse", "rag", "mcp"]
 classifiers = [
     "Development Status :: 3 - Alpha",
-    "Framework :: FastAPI",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
@@ -37,6 +35,11 @@ mcp = [
     "langchain[mcp]>=1.7.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/magewill/maple-agent"
+Repository = "https://github.com/magewill/maple-agent"
+Issues = "https://github.com/magewill/maple-agent/issues"
+
 [dependency-groups]
 dev = [
     "pyright>=1.1.414",
@@ -44,7 +47,10 @@ dev = [
 ]
 
 [project.scripts]
-maple = "maple:main"
+maple = "maple.main:main"
+
+[tool.uv.build-backend]
+module-name = ["maple"]
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]

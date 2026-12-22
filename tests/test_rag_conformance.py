@@ -4,12 +4,12 @@ import socket
 
 import pytest
 
-from rag.backends.memory import MemoryRagBackend
-from rag.config import RagSettings
-from rag.contracts import BackendCapabilities, CollectionInfo
-from rag.conformance import ConformanceReport, run_conformance
-from rag.registry import BackendRegistry
-from rag.service import RagService
+from maple.rag.backends.memory import MemoryRagBackend
+from maple.rag.config import RagSettings
+from maple.rag.contracts import BackendCapabilities, CollectionInfo
+from maple.rag.conformance import ConformanceReport, run_conformance
+from maple.rag.registry import BackendRegistry
+from maple.rag.service import RagService
 
 REQUIRED_CHECKS = [
     "capabilities_valid",

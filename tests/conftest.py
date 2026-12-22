@@ -6,10 +6,10 @@ import pytest
 @pytest.fixture(autouse=True)
 def _isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """隔离本地 .env 与外部服务凭据，确保单测不依赖真实环境。"""
-    monkeypatch.setattr("llm.config.load_env", lambda: None)
-    monkeypatch.setattr("llm.tracing.load_env", lambda: None)
-    monkeypatch.setattr("llm.mcp.config.load_env", lambda: None)
-    monkeypatch.setattr("rag.config.load_env", lambda: None)
+    monkeypatch.setattr("maple.llm.config.load_env", lambda: None)
+    monkeypatch.setattr("maple.llm.tracing.load_env", lambda: None)
+    monkeypatch.setattr("maple.llm.mcp.config.load_env", lambda: None)
+    monkeypatch.setattr("maple.rag.config.load_env", lambda: None)
     for key in (
         "LLM_PROVIDER",
         "LLM_MODEL",

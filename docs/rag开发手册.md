@@ -1,13 +1,15 @@
 # RAG 检索开发手册
 
-本手册说明 `src/rag/` 能力包的公开用法、配置项、能力边界与验证方式。完整规格与契约见 `specs/00-rag-backend/spec.md` 与 `specs/00-rag-backend/contracts/rag-backend-contract.md`。
+本手册说明 `src/maple/rag/` 能力包的公开用法、配置项、能力边界与验证方式。完整规格与契约见 `specs/00-rag-backend/spec.md` 与 `specs/00-rag-backend/contracts/rag-backend-contract.md`。
+
+包布局：`maple.rag` 的 `__init__.py` 只维护 12 个主入口的精简 facade；错误、契约细节、一致性检查与具体后端实现从所属子模块导入（如 `maple.rag.errors`、`maple.rag.conformance`、`maple.rag.backends.memory`）。新代码优先采用 OOP 设计（服务、后端、注册表与存储以类封装并通过构造注入协作对象）；既有函数式公开契约保持不变。
 
 ## 1. 能力总览
 
 - 统一存储无关的检索契约：集合生命周期、文档分块幂等写入、按 ID/过滤删除、向量/关键词/混合检索、元数据过滤与能力协商。
 - 提供方/后端扩展：`RagBackend` 协议、`BackendRegistry`、`create_backend`、可复用一致性检查 `run_conformance`。
 - 内置零外部依赖进程内参考后端 `MemoryRagBackend`（非持久化生产存储）。
-- 所有 RAG 操作经 `llm.tracing.trace` 上报安全元数据，未配置 Langfuse 时退化为空操作。
+- 所有 RAG 操作经 `maple.llm.tracing.trace` 上报安全元数据，未配置 Langfuse 时退化为空操作。
 
 ## 2. 配置项表
 
@@ -16,12 +18,12 @@
 | `RAG_BACKEND` | `RagSettings.backend_id` | 是 | — | 缺失/空白抛 `RagConfigurationError` 并报变量名；未知后端快速失败并列出可用后端（当前内置 `memory`） |
 | `RAG_EMBEDDING_DIMENSION` | `RagSettings.embedding_dimension` | 否 | `None`（参考后端默认 64） | 空白视为未设置；非正整数抛 `RagConfigurationError` 并报变量名 |
 
-配置通过 `load_rag_settings()` 加载，环境变量由 `python-dotenv` 显式加载；`RagService.from_settings()` 可自动装配内置注册表与选定后端。
+配置通过 `maple.rag.config` 的 `load_rag_settings()` 加载（主入口 `load_env`/`load_rag_settings` 亦在 `maple.rag` facade），环境变量由 `python-dotenv` 显式加载；`RagService.from_settings()` 可自动装配内置注册表与选定后端。`.env` 定位：源码/可编辑安装优先加载仓库根；wheel 安装从当前工作目录向上查找最近的 `.env`，未找到则不加载。
 
 ## 3. 公开入口与用法
 
 ```python
-from rag import (
+from maple.rag import (
     DocumentRecord, RagService, RetrievalRequest,
 )
 

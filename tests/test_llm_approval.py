@@ -5,16 +5,16 @@ from typing import Any
 import pytest
 from langchain_core.tools import tool
 
-from llm.agent import AgentService, chat_with_tools
-from llm.contracts import ApprovalDecision, ChatRequest, ToolPolicy
-from llm.errors import (
+from maple.llm.agent import AgentService, chat_with_tools
+from maple.llm.contracts import ApprovalDecision, ChatRequest, ToolPolicy
+from maple.llm.errors import (
     LLMApprovalRequiredError,
     LLMErrorCategory,
     LLMSessionError,
     LLMValidationError,
 )
-from llm.session import InMemorySessionStore
-from llm.tools.registry import ToolRegistry, declare_tool
+from maple.llm.session import InMemorySessionStore
+from maple.llm.tools.registry import ToolRegistry, declare_tool
 
 from llm_fakes import ScriptedChatModel, make_ai_message
 
@@ -429,7 +429,7 @@ def test_stream_approval_event_releases_session_before_resume() -> None:
 
 
 def test_session_with_stale_pending_state_rejects_new_run() -> None:
-    from llm.contracts import ApprovalRequest, SessionState
+    from maple.llm.contracts import ApprovalRequest, SessionState
 
     mutate, _ = _mutate_tool()
     store = InMemorySessionStore()

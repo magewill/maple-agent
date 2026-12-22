@@ -7,9 +7,9 @@ from typing import Any
 import pytest
 from langchain_core.tools import tool
 
-from llm.agent import AgentService
-from llm.client import astream_chat, chat, stream_chat
-from llm.contracts import (
+from maple.llm.agent import AgentService
+from maple.llm.client import astream_chat, chat, stream_chat
+from maple.llm.contracts import (
     AgentCompletedEvent,
     ApprovalDecision,
     ApprovalRequiredEvent,
@@ -20,13 +20,13 @@ from llm.contracts import (
     ToolResultEvent,
     ToolStartEvent,
 )
-from llm.errors import (
+from maple.llm.errors import (
     LLMCancelledError,
     LLMErrorCategory,
     LLMTimeoutError,
     LLMUnsupportedCapabilityError,
 )
-from llm.tools.registry import declare_tool
+from maple.llm.tools.registry import declare_tool
 
 from llm_fakes import ScriptedChatModel, make_ai_message
 

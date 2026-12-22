@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from rag.backends.memory import MemoryRagBackend
-from rag.contracts import (
+from maple.rag.backends.memory import MemoryRagBackend
+from maple.rag.contracts import (
     BackendCapabilities,
     DocumentRecord,
     FilterCondition,
@@ -13,13 +13,13 @@ from rag.contracts import (
     RetrievalRequest,
     RetrievedDocument,
 )
-from rag.errors import RagUnsupportedCapabilityError
-from rag.negotiation import (
+from maple.rag.errors import RagUnsupportedCapabilityError
+from maple.rag.negotiation import (
     ensure_filter_delete_supported,
     ensure_filter_supported,
     resolve_retrieval_plan,
 )
-from rag.service import RagService
+from maple.rag.service import RagService
 
 _VECTOR = [1.0, 0.0, 0.0, 0.0]
 

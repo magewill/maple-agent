@@ -12,14 +12,14 @@ import pytest
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import SecretStr, ValidationError
 
-import llm
-from llm import (
-    ENV_MCP_SERVERS,
-    MCP_METADATA_KEY,
-    MCP_TOOL_NAME_MAX_LENGTH,
+from maple.llm.agent import AgentService
+from maple.llm.contracts import (
     ApprovalDecision,
     ChatRequest,
-    InMemorySessionStore,
+    ToolDeclaration,
+    ToolPolicy,
+)
+from maple.llm.errors import (
     LLMConfigurationError,
     LLMErrorCategory,
     LLMMcpConnectionError,
@@ -27,19 +27,25 @@ from llm import (
     LLMMissingDependencyError,
     LLMTimeoutError,
     LLMToolPermissionError,
+)
+from maple.llm.mcp.config import ENV_MCP_SERVERS, load_mcp_settings
+from maple.llm.mcp.contracts import (
+    MCP_TOOL_NAME_MAX_LENGTH,
     McpServerConfig,
     McpSettings,
-    McpToolProvider,
     McpTransport,
-    ToolDeclaration,
-    ToolPolicy,
-    ToolRegistry,
-    build_fastmcp_transport,
-    build_mcp_adapter,
-    load_mcp_settings,
     normalize_mcp_tool_name,
 )
-from llm.agent import AgentService
+from maple.llm.mcp.provider import (
+    MCP_METADATA_KEY,
+    McpAdapter,
+    McpAdapterFactory,
+    McpToolProvider,
+    build_fastmcp_transport,
+    build_mcp_adapter,
+)
+from maple.llm.session import InMemorySessionStore
+from maple.llm.tools.registry import ToolRegistry
 
 from llm_fakes import ScriptedChatModel, make_ai_message
 
@@ -176,26 +182,22 @@ def _single_adapter_factory(adapter: Any) -> Callable[[McpServerConfig], Any]:
     return _factory
 
 
-def test_mcp_public_exports() -> None:
+def test_mcp_public_exports_are_curated() -> None:
+    import maple.llm.mcp as mcp_package
+
     expected = {
         "ENV_MCP_SERVERS",
-        "MCP_METADATA_KEY",
-        "MCP_TOOL_NAME_MAX_LENGTH",
         "McpAdapter",
-        "McpAdapterFactory",
         "McpServerConfig",
         "McpSettings",
         "McpToolProvider",
-        "McpTransport",
-        "build_fastmcp_transport",
         "build_mcp_adapter",
         "load_mcp_settings",
-        "normalize_mcp_tool_name",
     }
-    assert expected <= set(llm.__all__)
-    assert expected <= set(llm.mcp.__all__)
+    assert set(mcp_package.__all__) == expected
     for name in expected:
-        assert getattr(llm, name) is getattr(llm.mcp, name)
+        assert hasattr(mcp_package, name), name
+    assert not hasattr(mcp_package, "McpAdapterFactory")
 
 
 def test_load_mcp_settings_from_mapping_and_list(
@@ -206,7 +208,7 @@ def test_load_mcp_settings_from_mapping_and_list(
     def _fake_load_env() -> None:
         calls.append(True)
 
-    monkeypatch.setattr("llm.mcp.config.load_env", _fake_load_env)
+    monkeypatch.setattr("maple.llm.mcp.config.load_env", _fake_load_env)
     monkeypatch.setenv(
         ENV_MCP_SERVERS,
         json.dumps(
@@ -938,7 +940,7 @@ def _wrapped_tool_exception(cause: BaseException) -> ToolException:
 
 
 def test_provider_maps_wrapped_tool_exceptions_and_retryable() -> None:
-    from llm.tools.registry import _tool_message_from_result
+    from maple.llm.tools.registry import _tool_message_from_result
 
     raw_tools = [
         _make_mcp_tool("conn", error=_wrapped_tool_exception(ConnectionError("http://user:pass@internal secret"))),
@@ -1099,7 +1101,7 @@ def test_build_fastmcp_transport_and_adapter_factories(
             captured.append(("sse", kwargs))
 
     monkeypatch.setattr(
-        "llm.mcp.provider._import_fastmcp_transports",
+        "maple.llm.mcp.provider._import_fastmcp_transports",
         lambda: (_FakeStdio, _FakeHttp, _FakeSSE),
     )
 
@@ -1148,7 +1150,7 @@ def test_build_fastmcp_transport_and_adapter_factories(
             raise RuntimeError("secret transport setup detail")
 
     monkeypatch.setattr(
-        "llm.mcp.provider._import_fastmcp_transports",
+        "maple.llm.mcp.provider._import_fastmcp_transports",
         lambda: (_Exploding, _FakeHttp, _FakeSSE),
     )
     with pytest.raises(LLMMcpError) as excinfo:
@@ -1158,7 +1160,7 @@ def test_build_fastmcp_transport_and_adapter_factories(
     assert excinfo.value.context["server_id"] == "bad"
 
     monkeypatch.setattr(
-        "llm.mcp.provider._import_fastmcp_transports",
+        "maple.llm.mcp.provider._import_fastmcp_transports",
         lambda: (_ for _ in ()).throw(ImportError("No module named 'fastmcp'")),
     )
     with pytest.raises(LLMMissingDependencyError) as missing_exc:
@@ -1174,9 +1176,9 @@ def test_build_fastmcp_transport_and_adapter_factories(
             adapter_instances.append(self)
 
     sentinel_transport = object()
-    monkeypatch.setattr("llm.mcp.provider._import_mcp_adapter", lambda: _FakeAdapterClass)
+    monkeypatch.setattr("maple.llm.mcp.provider._import_mcp_adapter", lambda: _FakeAdapterClass)
     monkeypatch.setattr(
-        "llm.mcp.provider.build_fastmcp_transport",
+        "maple.llm.mcp.provider.build_fastmcp_transport",
         lambda config: sentinel_transport if config.server_id == "ok" else (_ for _ in ()).throw(LLMConfigurationError("bad")),
     )
     adapter = build_mcp_adapter(_http_server("ok"))
@@ -1187,16 +1189,16 @@ def test_build_fastmcp_transport_and_adapter_factories(
         build_mcp_adapter(_http_server("bad"))
 
     monkeypatch.setattr(
-        "llm.mcp.provider._import_mcp_adapter",
+        "maple.llm.mcp.provider._import_mcp_adapter",
         lambda: (_ for _ in ()).throw(ModuleNotFoundError("No module named 'fastmcp'", name="fastmcp")),
     )
     with pytest.raises(LLMMissingDependencyError) as adapter_missing:
         build_mcp_adapter(_http_server("ok"))
     assert "uv sync --extra mcp" in str(adapter_missing.value)
 
-    monkeypatch.setattr("llm.mcp.provider._import_mcp_adapter", lambda: _FakeAdapterClass)
+    monkeypatch.setattr("maple.llm.mcp.provider._import_mcp_adapter", lambda: _FakeAdapterClass)
     monkeypatch.setattr(
-        "llm.mcp.provider.build_fastmcp_transport",
+        "maple.llm.mcp.provider.build_fastmcp_transport",
         lambda config: (_ for _ in ()).throw(RuntimeError("secret adapter target")),
     )
     with pytest.raises(LLMMcpError) as adapter_error:
@@ -1231,7 +1233,7 @@ def test_provider_tracing_span_is_safe(monkeypatch: pytest.MonkeyPatch) -> None:
             record["errors"].append(type(exc).__name__)
             raise
 
-    monkeypatch.setattr("llm.mcp.provider.trace", _fake_trace)
+    monkeypatch.setattr("maple.llm.mcp.provider.trace", _fake_trace)
     config = _http_server(
         "remote",
         headers={"Authorization": "Bearer trace-secret"},

@@ -3,9 +3,9 @@ from __future__ import annotations
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from llm.contracts import ChatMessage, ChatRequest
-from llm.errors import LLMErrorCategory, LLMValidationError
-from llm.messages import (
+from maple.llm.contracts import ChatMessage, ChatRequest
+from maple.llm.errors import LLMErrorCategory, LLMValidationError
+from maple.llm.messages import (
     deserialize_messages,
     extract_finish_reason,
     extract_model_name,

@@ -1,16 +1,18 @@
+"""Maple Agent Framework 命令行演示入口。"""
+
+from __future__ import annotations
+
 import logging
 
-from llm import (
-    AgentService,
-    ApprovalDecision,
-    ChatRequest,
-    LLMTracingError,
-    check_tracing_auth,
+from maple.llm.agent import AgentService
+from maple.llm.contracts import ApprovalDecision, ChatRequest
+from maple.llm.errors import LLMTracingError
+from maple.llm.tools.after_sales import (
     create_after_sales_request,
-    flush_tracing,
     query_after_sales,
-    query_order,
 )
+from maple.llm.tools.order import query_order
+from maple.llm.tracing import check_tracing_auth, flush_tracing
 
 logger = logging.getLogger(__name__)
 

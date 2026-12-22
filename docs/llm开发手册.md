@@ -1,6 +1,8 @@
 # LLM 与 Agent 开发手册
 
-本手册说明 `src/llm/` 能力包的公开用法、配置项、错误语义、能力边界、已知限制与离线验证方法。实现契约见 `specs/01-agent-llm-capabilities/contracts/llm-capability-contract.md`。
+本手册说明 `src/maple/llm/` 能力包的公开用法、配置项、错误语义、能力边界、已知限制与离线验证方法。实现契约见 `specs/01-agent-llm-capabilities/contracts/llm-capability-contract.md`。
+
+包布局：`maple.llm` 的 `__init__.py` 只维护约 20 个主入口的精简 facade；契约、错误、配置、提供方、MCP 与具体工具从所属子模块导入（如 `maple.llm.contracts`、`maple.llm.errors`、`maple.llm.mcp`、`maple.llm.tools.registry`）。新代码优先采用 OOP 设计（服务、适配器、注册表与存储以类封装并通过构造注入协作对象）；既有函数式公开契约保持不变。
 
 ## 1. 能力总览
 
@@ -19,7 +21,7 @@
 
 ## 2. 配置项表
 
-配置由环境变量或项目根目录 `.env` 提供（通过 `python-dotenv` 显式加载）。凭据使用 `SecretStr`，不会出现在错误、日志或追踪中。
+配置由环境变量或 `.env` 提供（通过 `python-dotenv` 显式加载）。源码/可编辑安装优先加载仓库根 `.env`；以 wheel 安装到下游项目时，`load_env()` 从当前工作目录向上查找最近的 `.env`，未找到则视为不使用 `.env`。凭据使用 `SecretStr`，不会出现在错误、日志或追踪中。
 
 | 环境变量 | 对应字段 | 必填 | 默认值 | 失败行为 |
 | --- | --- | --- | --- | --- |
@@ -36,15 +38,15 @@
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | Langfuse 追踪凭据 | 否 | — | 任一缺失或 `LANGFUSE_TRACING_ENABLED=false` 时追踪退化为空操作 |
 | `LANGFUSE_TRACING_ENABLED` | 追踪开关 | 否 | `true` | 值为 `false`（忽略大小写）时关闭追踪 |
 
-`load_env()`、`load_settings()`、`get_model()`、`get_base_url()`、`get_api_key()`、`require_env()` 为配置辅助函数；不会在模块导入期加载 `.env`。
+`load_env()`、`load_settings()`、`get_model()`、`get_base_url()`、`get_api_key()`、`require_env()` 为 `maple.llm.config` 中的配置辅助函数（主入口 `load_env`/`load_settings` 亦在 `maple.llm` facade）；不会在模块导入期加载 `.env`。
 
 ## 3. 模型调用用法
 
 ```python
-from llm import (
-    ChatMessage, ChatRequest,
+from maple.llm import (
     achat, astream_chat, achat_structured, chat, chat_structured, stream_chat,
 )
+from maple.llm.contracts import ChatMessage, ChatRequest
 
 request = ChatRequest(
     prompt="总结这段需求",
@@ -68,7 +70,8 @@ for event in astream_chat(request):
 ## 4. Agent 会话与审批
 
 ```python
-from llm import AgentService, ApprovalDecision, ChatRequest, InMemorySessionStore
+from maple.llm import AgentService, InMemorySessionStore
+from maple.llm.contracts import ApprovalDecision, ChatRequest
 
 service = AgentService(
     system_prompt="你是电商客服助手",
@@ -108,7 +111,7 @@ print(result.content)
 ## 5. 工具安全边界
 
 ```python
-from llm import ToolPolicy, ToolRegistry, declare_tool
+from maple.llm import ToolPolicy, ToolRegistry, declare_tool
 
 @tool
 def my_tool(key: str) -> str:
@@ -130,7 +133,7 @@ result = registry.invoke("my_tool", {"key": "k"}, tool_call_id="c1")
 
 ## 6. MCP 工具源
 
-MCP 工具适配基于 LangChain 官方 `langchain.mcp.MCPAdapter`（beta）与 FastMCP 传输实现，`src/llm/mcp/` 独立封装配置、连接工厂、工具转换与错误映射。未启用 MCP 时不导入可选依赖，不影响其他能力。
+MCP 工具适配基于 LangChain 官方 `langchain.mcp.MCPAdapter`（beta）与 FastMCP 传输实现，`src/maple/llm/mcp/` 独立封装配置、连接工厂、工具转换与错误映射。未启用 MCP 时不导入可选依赖，不影响其他能力。
 
 - **可选依赖**：真实 MCP 服务端接入需要执行 `uv sync --extra mcp`（安装 `langchain[mcp]`，即 `fastmcp>=4.0.11` 及其传递依赖）；依赖已在 `pyproject.toml` 的 `mcp` extra 与 `uv.lock` 中声明，默认基础依赖最小版本不变。缺少依赖时构造真实连接工厂/适配器抛 `LLMMissingDependencyError`（消息包含缺失依赖名与 `uv sync --extra mcp` 提示），不会在模块导入期失败；自定义 `adapter_factory` 不依赖 FastMCP。
 - **Beta 说明**：首次导入 `langchain.mcp` 会发出 `LangChainBetaWarning`；其 API 可能变化，升级 LangChain 后需运行真实集成测试回归。新增 MCP extra 依赖（44 个包）的许可证与 OSV 漏洞检查结论记录在 `specs/01-agent-llm-capabilities/changes/CR-20261222-112414.md`。
@@ -180,7 +183,8 @@ MCP 工具适配基于 LangChain 官方 `langchain.mcp.MCPAdapter`（beta）与 
 
 ```python
 import asyncio
-from llm import AgentService, McpToolProvider, ToolRegistry, load_mcp_settings
+from maple.llm import AgentService, ToolRegistry
+from maple.llm.mcp import McpToolProvider, load_mcp_settings
 
 async def build_tools():
     async with McpToolProvider(load_mcp_settings()) as provider:
@@ -203,11 +207,14 @@ service = AgentService(system_prompt="你是助手", tools=registry)
 ## 7. 提供方扩展与一致性检查
 
 ```python
-from llm import (
-    ProviderAdapter, ProviderCapabilities, ProviderRegistry,
-    create_builtin_provider_registry, get_provider_capabilities,
-    run_provider_conformance,
+from maple.llm import ProviderRegistry
+from maple.llm.conformance import run_provider_conformance
+from maple.llm.contracts import ProviderCapabilities
+from maple.llm.factory import (
+    create_builtin_provider_registry,
+    get_provider_capabilities,
 )
+from maple.llm.provider import ProviderAdapter
 ```
 
 - 新增提供方步骤：
@@ -272,15 +279,15 @@ from llm import (
 
 ## 10. 兼容性与迁移
 
-- 既有公开调用方式与符号保留：`ChatMessage`、`ChatRequest`、`ChatResponse`、`ToolResult`、`LLMSettings`、`load_env`、`load_settings`、`get_model`、`get_base_url`、`get_api_key`、`create_llm`、`chat`、`chat_structured`、`chat_with_tools`、`ToolRegistry`、演示工具模型与函数、追踪函数及既有 `llm.__all__` 导出；新增字段均有默认值。
+- **0.2.0 命名空间迁移（破坏性）**：顶层 `llm`/`rag` 迁入 `maple.llm`/`maple.rag`；`maple.llm.__all__` 精简为 20 个主入口，错误、契约、配置细节、提供方、MCP 与具体工具从各自子模块导入（迁移对照见 README）。既有函数式调用签名（`chat`、`chat_structured`、`chat_with_tools`、`load_settings` 等）保持不变，新增字段均有默认值。
 - `AgentService` 使用构造时的 `system_prompt`，`ChatRequest.system_prompt` 在 Agent 会话请求中非空时抛 `LLMValidationError`；传入既有 `ToolRegistry` 时不得同时指定 `tool_policy` 或 `tool_timeout_seconds`（应在注册表配置）。配置 `response_model` 时 `structured_output` 与 `content` 可并存（`content` 通常为空字符串）。无 `session_id` 的副作用工具调用抛 `LLMApprovalRequiredError`，需使用 `session_id` 进入中断-恢复流程。
 - 错误类型收敛（宪法 Known Deviation D-1）：原先捕获 `ValueError`/`RuntimeError` 的调用方需迁移为捕获 `LLMError` 对应子类（如 `LLMValidationError`、`LLMConfigurationError`、`LLMAgentLimitError`）；原有校验消息文本保持不变。
-- 入口 `maple = "maple:main"` 保持不变；示例流程已改为使用 `AgentService` 并演示副作用审批中断-恢复循环（自动批准演示工具调用）。
-- 不修改 `src/rag/` 行为；新增可选 extra `mcp`（`langchain[mcp]>=1.7.0`）并同步 `uv.lock`，默认基础依赖约束与未启用 MCP 时的运行行为保持不变；新增 MCP 公开符号均为增量导出；`ToolResult` 新增 `retryable: bool=False` 字段（既有构造方式兼容）。
+- 入口 `maple = "maple.main:main"` 保持不变；示例流程已改为使用 `AgentService` 并演示副作用审批中断-恢复循环（自动批准演示工具调用）。
+- 不修改 `src/maple/rag/` 行为；新增可选 extra `mcp`（`langchain[mcp]>=1.7.0`）并同步 `uv.lock`，默认基础依赖约束与未启用 MCP 时的运行行为保持不变；新增 MCP 公开符号均为增量导出；`ToolResult` 新增 `retryable: bool=False` 字段（既有构造方式兼容）。
 
 ## 11. 可观测性
 
-- 所有模型调用、结构化输出、流式、Agent 运行/恢复、工具执行与 MCP 工具发现均经 `src/llm/tracing.py` 上报 span：`chat`、`chat_structured`、`agent.run`、`agent.resume`、`agent.stream`、`tool_call`、`mcp.list_tools`。
+- 所有模型调用、结构化输出、流式、Agent 运行/恢复、工具执行与 MCP 工具发现均经 `src/maple/llm/tracing.py` 上报 span：`chat`、`chat_structured`、`agent.run`、`agent.resume`、`agent.stream`、`tool_call`、`mcp.list_tools`。
 - 默认（`LLM_TRACE_CONTENT=false`）只记录安全元数据：操作类型、提供方/模型、会话/工具标识、状态、错误类别与 `retryable`、耗时、用量/计数与结果长度；不记录消息正文、工具参数或结果内容。
 - 开启 `LLM_TRACE_CONTENT=true` 后记录脱敏内容：屏蔽任意非空已配置的 `LLM_API_KEY`/`LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` 值（含短值）、`scheme://user:password@host` 连接串、敏感 mapping key 与常见 `api_key=...`/`token=...` 键值模式；`AgentResponse` 与 `ApprovalRequest` 的参数/结果摘要同样在截断前脱敏。
 - 追踪输出包含 `duration_ms` 与可用时的 `usage`（input/output/total tokens），工具失败记录 `retryable`；未知工具/策略错误与审批校验失败也产生对应 span。

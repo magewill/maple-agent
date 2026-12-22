@@ -4,7 +4,7 @@ import math
 from collections.abc import Callable, Sequence
 from typing import TypeVar
 
-from llm.tracing import trace
+from maple.llm.tracing import trace
 
 from .backend import RagBackend
 from .config import RagSettings, load_rag_settings

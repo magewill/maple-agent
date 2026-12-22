@@ -5,7 +5,7 @@ import math
 import pytest
 from pydantic import ValidationError
 
-from rag.contracts import (
+from maple.rag.contracts import (
     BackendCapabilities,
     BatchWriteFailure,
     BatchWriteReport,
@@ -21,7 +21,7 @@ from rag.contracts import (
     RetrievalResult,
     RetrievedDocument,
 )
-from rag.errors import (
+from maple.rag.errors import (
     ErrorCategory,
     RagBackendError,
     RagCollectionNotFoundError,

@@ -6,15 +6,15 @@ import pytest
 from langchain_core.exceptions import OutputParserException
 from pydantic import BaseModel, Field, SecretStr
 
-from llm.client import achat, achat_structured, chat, chat_structured
-from llm.config import LLMSettings
-from llm.contracts import (
+from maple.llm.client import achat, achat_structured, chat, chat_structured
+from maple.llm.config import LLMSettings
+from maple.llm.contracts import (
     ChatMessage,
     ChatRequest,
     ChatResponse,
     ProviderCapabilities,
 )
-from llm.errors import (
+from maple.llm.errors import (
     LLMCancelledError,
     LLMConfigurationError,
     LLMConnectionError,
@@ -27,8 +27,8 @@ from llm.errors import (
     LLMUnsupportedCapabilityError,
     LLMUnsupportedProviderError,
 )
-from llm.factory import create_builtin_provider_registry
-from llm.registry import ProviderRegistry
+from maple.llm.factory import create_builtin_provider_registry
+from maple.llm.registry import ProviderRegistry
 
 from llm_fakes import ScriptedChatModel, StructuredScriptedModel, make_ai_message
 

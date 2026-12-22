@@ -4,22 +4,22 @@ from collections.abc import Sequence
 
 import pytest
 
-from rag.backends.memory import MemoryRagBackend
-from rag.config import RagSettings
-from rag.contracts import (
+from maple.rag.backends.memory import MemoryRagBackend
+from maple.rag.config import RagSettings
+from maple.rag.contracts import (
     BackendCapabilities,
     CollectionInfo,
     DocumentRecord,
     RetrievalMode,
     RetrievalRequest,
 )
-from rag.errors import (
+from maple.rag.errors import (
     RagConfigurationError,
     RagMissingDependencyError,
 )
-from rag.factory import create_backend, create_builtin_registry
-from rag.registry import BackendRegistry
-from rag.service import RagService
+from maple.rag.factory import create_backend, create_builtin_registry
+from maple.rag.registry import BackendRegistry
+from maple.rag.service import RagService
 
 
 class _NamedMemoryBackend(MemoryRagBackend):

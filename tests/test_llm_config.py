@@ -5,7 +5,7 @@ import math
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from llm.config import (
+from maple.llm.config import (
     ENV_LLM_API_KEY,
     ENV_LLM_BASE_URL,
     ENV_LLM_HISTORY_MAX_MESSAGES,
@@ -21,7 +21,7 @@ from llm.config import (
     load_settings,
     require_env,
 )
-from llm.errors import LLMConfigurationError
+from maple.llm.errors import LLMConfigurationError
 
 
 def _set_required_env(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2,7 +2,7 @@
 
 **Feature**: `01-agent-llm-capabilities` | **Date**: 2026-12-20 | **Data Model**: [data-model.md](../data-model.md) | **Plan**: [plan.md](../plan.md)
 
-本契约规定 `src/llm/` 对调用方、工具作者、模型提供方适配器及后续传输层公开的接口、配置、错误、能力、会话、审批、工具、追踪与兼容规则。字段级定义与校验见 [data-model.md](../data-model.md)。
+本契约规定 `src/maple/llm/` 对调用方、工具作者、模型提供方适配器及后续传输层公开的接口、配置、错误、能力、会话、审批、工具、追踪与兼容规则。字段级定义与校验见 [data-model.md](../data-model.md)。
 
 ## 1. 通用约束
 
@@ -10,11 +10,11 @@
 - 公开边界不得抛出第三方 SDK 异常、裸 `ValueError`/`RuntimeError`/`KeyError`，失败统一使用 `LLMError` 层次或结构化失败结果（`ToolResult(is_error=True)`、`ToolMessage(status="error")`、响应中的错误类别字段）。
 - 错误、日志、追踪与测试产物不得包含密钥、完整连接串或原始异常敏感文本；原始异常仅通过异常链（`__cause__`）保留。
 - 库模块使用标准 `logging`，不得 `print`；CLI 入口可打印最终用户输出。
-- 现有 `src/rag/` 只依赖 `src/llm/tracing.py` 的公开函数；不得修改 RAG 行为或要求其适配新 LLM 接口。
+- 现有 `src/maple/rag/` 只依赖 `src/maple/llm/tracing.py` 的公开函数；不得修改 RAG 行为或要求其适配新 LLM 接口。
 
 ## 2. 配置契约
 
-配置由 `src/llm/config.py` 通过 `python-dotenv` 从环境变量加载（不产生导入期副作用；在加载/调用时显式执行）。
+配置由 `src/maple/llm/config.py` 通过 `python-dotenv` 从环境变量加载（不产生导入期副作用；在加载/调用时显式执行）。
 
 | 环境变量 | 配置字段 | 必填 | 默认值 | 失败行为 |
 | --- | --- | --- | --- | --- |
@@ -27,7 +27,7 @@
 | `LLM_HISTORY_MAX_MESSAGES` | `history_max_messages` | 否 | `50` | 非整数/`< 1` 抛 `LLMConfigurationError` 并报变量名 |
 | `LLM_TOOL_TIMEOUT_SECONDS` | `tool_timeout_seconds` | 否 | `10.0` | 非数值/非正数/非有限值抛 `LLMConfigurationError` 并报变量名 |
 | `LLM_TRACE_CONTENT` | 不属于 `LLMSettings`（`tracing.py` 读取） | 否 | `false` | 无法识别为真值时按 `false` 处理；为真时启用内容级追踪并执行脱敏 |
-| `MCP_SERVERS` | 不属于 `LLMSettings`（`src/llm/mcp/config.py` 的 `load_mcp_settings()` 读取） | 仅 MCP 工具源需要 | — | 缺失/空白/非法 JSON/校验失败抛 `LLMConfigurationError` 并报变量名；错误仅含字段路径与原因（`hide_input_in_errors=True`），不泄露配置值/密钥 |
+| `MCP_SERVERS` | 不属于 `LLMSettings`（`src/maple/llm/mcp/config.py` 的 `load_mcp_settings()` 读取） | 仅 MCP 工具源需要 | — | 缺失/空白/非法 JSON/校验失败抛 `LLMConfigurationError` 并报变量名；错误仅含字段路径与原因（`hide_input_in_errors=True`），不泄露配置值/密钥 |
 
 既有环境加载/访问函数保持名称兼容：`load_env()`、`load_settings()`、`get_model()`、`get_base_url()`、`get_api_key()`；可新增 `require_env(name)` 辅助。配置校验错误统一改为 `LLMConfigurationError`（D-1 迁移）。
 
@@ -35,7 +35,7 @@
 
 ### 3.1 基类
 
-`LLMError` 定义于 `src/llm/errors.py`：`category: LLMErrorCategory`、`default_retryable: bool`、`message: str`、实例 `retryable: bool`（构造可覆盖）、`context: Mapping[str, str]`（安全上下文标识）。`__str__` 返回安全消息。`LLMErrorCategory` 与错误类默认值见 [data-model.md §7](../data-model.md#7-错误对象与类别)。
+`LLMError` 定义于 `src/maple/llm/errors.py`：`category: LLMErrorCategory`、`default_retryable: bool`、`message: str`、实例 `retryable: bool`（构造可覆盖）、`context: Mapping[str, str]`（安全上下文标识）。`__str__` 返回安全消息。`LLMErrorCategory` 与错误类默认值见 [data-model.md §7](../data-model.md#7-错误对象与类别)。
 
 ### 3.2 映射与脱敏规则
 
@@ -195,7 +195,7 @@ class ToolRegistry:
 
 ## 7. MCP 工具源契约
 
-实现位于 `src/llm/mcp/`（`contracts.py`、`config.py`、`provider.py`），通过现有工具边界接入，不修改 Agent 与 `ToolRegistry` 调用方：
+实现位于 `src/maple/llm/mcp/`（`contracts.py`、`config.py`、`provider.py`），通过现有工具边界接入，不修改 Agent 与 `ToolRegistry` 调用方：
 
 ```python
 class McpTransport(StrEnum):
@@ -244,10 +244,10 @@ class McpToolProvider:
 
 ## 9. 兼容与演进约束
 
-- 保留既有公开符号与调用方式：`ChatMessage`、`ChatRequest`、`ChatResponse`、`ToolResult`、`LLMSettings`、`load_env`、`load_settings`、`get_model`、`get_base_url`、`get_api_key`、`create_llm`、`chat`、`chat_structured`、`chat_with_tools`、`ToolRegistry`、三个演示工具及其输入/输出模型、追踪函数与 `src/llm/__init__.py` 既有导出；新增字段均带默认值。
+- 0.2.0 破坏性迁移：包命名空间统一为 `maple.llm`；`src/maple/llm/__init__.py` 仅保留精简 facade（`__all__` 不超过约 20 个主入口：Agent/对话/配置主入口/注册表/安全工具边界/追踪）；`LLMError`、契约模型、`get_model`/`get_base_url`/`get_api_key`/`require_env`、提供方与 MCP 细节从所属子模块导入。既有函数式调用签名（`chat`、`chat_structured`、`chat_with_tools`、`load_settings` 等）保持不变，新增字段均带默认值。
 - 错误类型收敛（D-1）为有意契约变更：原先捕获 `ValueError`/`RuntimeError` 的调用方需迁移为捕获 `LLMError` 对应子类；保持原有校验消息语义（如 `system_prompt`、`max_iterations` 错误文本），迁移说明写入开发手册与 CR/变更说明。
-- 既有示例入口 `maple = "maple:main"` 保持可运行；入口更新为演示副作用审批中断-恢复流程，不改变命令行入口声明。
-- 不修改 `src/rag/` 与现有模型提供方依赖；不新增顶层目录；`tests/` 与 `docs/` 属于宪法固定骨架。MCP 工具源已作为独立后续任务补充（后续评审修复同步增强）：仅新增可选 extra `mcp`（`langchain[mcp]>=1.7.0`）并同步 `pyproject.toml`/`uv.lock`，默认基础依赖约束与未启用 MCP 时行为保持不变；`ToolResult` 新增 `retryable: bool=False` 字段为向后兼容扩展。
+- 既有示例入口 `maple = "maple.main:main"` 保持可运行；入口更新为演示副作用审批中断-恢复流程，不改变命令行入口声明。
+- 不修改 `src/maple/rag/` 与现有模型提供方依赖；不新增顶层目录；`tests/` 与 `docs/` 属于宪法固定骨架。MCP 工具源已作为独立后续任务补充（后续评审修复同步增强）：仅新增可选 extra `mcp`（`langchain[mcp]>=1.7.0`）并同步 `pyproject.toml`/`uv.lock`，默认基础依赖约束与未启用 MCP 时行为保持不变；`ToolResult` 新增 `retryable: bool=False` 字段为向后兼容扩展。
 - 新增模型提供方：实现 `ProviderAdapter`、经 `ProviderRegistry.register` 登记、运行 `run_provider_conformance`、更新手册不支持能力表与开发手册；调用方/契约无需修改。
 - 新增工具来源：实现 `BaseTool` 并通过 `declare_tool`（或注册声明）登记，自动获得策略、超时、脱敏、审批与追踪能力；调用方与执行层无需修改。
 

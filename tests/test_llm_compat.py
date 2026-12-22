@@ -6,18 +6,23 @@ import pytest
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-import llm
-from llm import (
-    AgentService,
+import maple
+import maple.llm
+import maple.rag
+from maple.llm import AgentService, chat, chat_structured, chat_with_tools
+from maple.llm.config import LLMSettings
+from maple.llm.contracts import (
     ChatMessage,
     ChatRequest,
     ChatResponse,
-    LLMApprovalRequiredError,
-    chat,
-    chat_structured,
-    chat_with_tools,
+    ToolDeclaration,
+    ToolPolicy,
 )
-from llm.tools.registry import declare_tool
+from maple.llm.errors import LLMApprovalRequiredError
+from maple.llm.provider import ProviderAdapter
+from maple.llm.registry import ProviderRegistry
+from maple.llm.session import SessionStore
+from maple.llm.tools.registry import ToolRegistry, declare_tool
 
 from llm_fakes import ScriptedChatModel, StructuredScriptedModel, make_ai_message
 
@@ -36,46 +41,34 @@ def legacy_lookup(key: str) -> str:
 legacy_lookup = declare_tool(legacy_lookup, side_effect=False)
 
 
-def test_public_exports_include_legacy_and_new_symbols() -> None:
-    required = {
-        "ChatMessage",
-        "ChatRequest",
-        "ChatResponse",
-        "ToolResult",
-        "ToolRegistry",
-        "LLMSettings",
-        "chat",
-        "achat",
-        "stream_chat",
-        "astream_chat",
-        "chat_structured",
-        "achat_structured",
-        "chat_with_tools",
-        "AgentService",
-        "SessionStore",
-        "InMemorySessionStore",
-        "ApprovalDecision",
-        "ApprovalRequest",
-        "ToolDeclaration",
-        "ToolPolicy",
-        "declare_tool",
-        "ProviderRegistry",
-        "ProviderAdapter",
-        "run_provider_conformance",
-        "LLMError",
-        "LLMErrorCategory",
-        "load_env",
-        "load_settings",
-        "get_model",
-        "get_base_url",
-        "get_api_key",
-        "flush_tracing",
-        "trace",
-    }
-    assert required.issubset(set(llm.__all__))
-    for name in required:
-        assert hasattr(llm, name), name
-    assert "sk-" not in str(llm.__all__)
+def test_package_facades_are_curated() -> None:
+    assert len(maple.llm.__all__) <= 20
+    assert len(maple.rag.__all__) <= 20
+    for name in maple.llm.__all__:
+        assert hasattr(maple.llm, name), name
+    for name in maple.rag.__all__:
+        assert hasattr(maple.rag, name), name
+    required = (
+        AgentService,
+        chat,
+        chat_structured,
+        chat_with_tools,
+        LLMSettings,
+        ChatMessage,
+        ChatRequest,
+        ChatResponse,
+        ToolDeclaration,
+        ToolPolicy,
+        ToolRegistry,
+        SessionStore,
+        ProviderRegistry,
+        ProviderAdapter,
+    )
+    assert all(item is not None for item in required)
+    assert "LLMErrorCategory" not in maple.llm.__all__
+    assert not hasattr(maple.llm, "LLMErrorCategory")
+    assert "RagError" not in maple.rag.__all__
+    assert not hasattr(maple.rag, "RagError")
 
 
 def test_legacy_chat_and_structured_call_styles() -> None:
@@ -170,7 +163,7 @@ def test_demo_main_approval_loop_with_fake_service(
 
     events: list[str] = []
 
-    from llm.contracts import AgentResponse, ApprovalRequest, ToolCallRecord
+    from maple.llm.contracts import AgentResponse, ApprovalRequest, ToolCallRecord
 
     def _pending_response() -> AgentResponse[Any]:
         return AgentResponse[Any](
@@ -227,7 +220,8 @@ def test_demo_main_approval_loop_with_fake_service(
 
 
 def test_rag_public_imports_remain_available() -> None:
-    from rag import MemoryRagBackend, RagService, load_rag_settings
+    from maple.rag import RagService, load_rag_settings
+    from maple.rag.backends.memory import MemoryRagBackend
 
     assert MemoryRagBackend is not None
     assert RagService is not None
@@ -240,8 +234,8 @@ def test_demo_main_tolerates_tracing_auth_failure_and_flushes(
     import importlib
 
     main_module = importlib.import_module("maple.main")
-    from llm.contracts import AgentResponse
-    from llm.errors import LLMTracingError
+    from maple.llm.contracts import AgentResponse
+    from maple.llm.errors import LLMTracingError
 
     flushed: list[bool] = []
 

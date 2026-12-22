@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from rag.backends.memory import MemoryRagBackend
-from rag.contracts import (
+from maple.rag.backends.memory import MemoryRagBackend
+from maple.rag.contracts import (
     DocumentRecord,
     FilterCondition,
     FilterOperator,
@@ -11,7 +11,7 @@ from rag.contracts import (
     RetrievalMode,
     RetrievalRequest,
 )
-from rag.errors import (
+from maple.rag.errors import (
     ErrorCategory,
     RagCollectionNotFoundError,
     RagDimensionMismatchError,

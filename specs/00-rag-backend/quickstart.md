@@ -6,7 +6,7 @@
 
 ## 前置条件
 
-- 位于仓库根目录（含 `src/rag/`、`tests/`、`specs/002-rag-backend-interface/`）。
+- 位于仓库根目录（含 `src/maple/rag/`、`tests/`、`specs/002-rag-backend-interface/`）。
 - 已安装 `uv`，且依赖已同步（本次不新增依赖；若环境未就绪执行 `uv sync`）。
 - 无需网络、无需外部服务、无需 `.env` 文件。
 
@@ -17,10 +17,10 @@
 ```sh
 ls specs/002-rag-backend-interface/
 ls specs/002-rag-backend-interface/contracts/
-ls src/rag/ src/rag/backends/
+ls src/maple/rag/ src/maple/rag/backends/
 ```
 
-预期存在：`spec.md`、`plan.md`、`research.md`、`data-model.md`、`quickstart.md`、`contracts/rag-backend-contract.md`、`checklists/requirements.md`、`changes/INDEX.md`、`history/README.md`；源码模块清单与 `plan.md` 中 `src/rag/` 结构一致。
+预期存在：`spec.md`、`plan.md`、`research.md`、`data-model.md`、`quickstart.md`、`contracts/rag-backend-contract.md`、`checklists/requirements.md`、`changes/INDEX.md`、`history/README.md`；源码模块清单与 `plan.md` 中 `src/maple/rag/` 结构一致。
 
 ### 2. 运行 RAG 功能单元测试
 
@@ -67,7 +67,7 @@ uv run pyright
 uv run pytest
 ```
 
-预期：`pyright` 无错误；原有 LLM 测试与新增 RAG 测试全部通过，`src/llm` 与 `src/test` 行为无变化。
+预期：`pyright` 无错误；原有 LLM 测试与新增 RAG 测试全部通过，`src/maple/llm` 行为无变化。
 
 ### 6. 按规格场景人工抽核
 

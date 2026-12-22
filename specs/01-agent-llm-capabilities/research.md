@@ -19,12 +19,12 @@
 - 消息序列化探针：`langchain_core.messages.messages_to_dict` / `messages_from_dict` 可完整往返 `HumanMessage`、带 `tool_calls` 的 `AIMessage` 与带 `tool_call_id`/`status` 的 `ToolMessage`。
 - `ChatOpenAI` 字段包含 `timeout`、`max_retries`、`temperature`、`stream_usage`（默认均为 `None`）；`openai` SDK 提供 `APITimeoutError`、`RateLimitError`、`AuthenticationError`、`PermissionDeniedError`、`APIConnectionError`、`APIStatusError`、`BadRequestError`、`InternalServerError`、`ContentFilterFinishReasonError` 等异常。
 - 内置假模型 `GenericFakeChatModel` 未实现 `bind_tools`，直接用于 `create_agent` 会抛 `NotImplementedError`；测试需提供自定义假 `BaseChatModel`（实现 `bind_tools`、`_generate`/`_stream` 与异步方法）。
-- 既有 RAG 测试基线（8 个 `tests/test_rag_*.py`，共 66 个用例）通过 `monkeypatch` 替换 `llm.tracing.load_env`、`llm.config.load_env` 与 `service_module.trace`，因此 `src/llm/tracing.py` 的 `trace` 调用签名与 `load_env` 符号必须保持兼容。
+- 既有 RAG 测试基线（8 个 `tests/test_rag_*.py`，共 66 个用例）通过 `monkeypatch` 替换 `maple.llm.tracing.load_env`、`maple.llm.config.load_env` 与 `service_module.trace`，因此 `src/maple/llm/tracing.py` 的 `trace` 调用签名与 `load_env` 符号必须保持兼容。
 
 ## Decision 1: 提供方采用协议 + 注册表 + 懒加载适配器，Gemini 明确拒绝
 
-- **Decision**: 新增 `src/llm/provider.py`（`ProviderAdapter` 协议与能力判定辅助）、`src/llm/registry.py`（`ProviderRegistry`）、`src/llm/providers/`（`openai.py` 适配器与 `gemini.py` 不支持声明）、`src/llm/conformance.py`（可复用提供方一致性检查），由 `factory.py` 组合内置注册并提供 `create_llm(settings=None, *, registry=None)` 与能力查询；`LLM_PROVIDER=gemini` 在模型创建/能力解析阶段抛出 `LLMUnsupportedProviderError`，列出可用提供方与原因，不导入 `langchain_gemini`、不新增依赖；未注册提供方快速失败并列出已注册可用提供方；适配器懒加载，`ImportError`/`ModuleNotFoundError` 映射为 `LLMMissingDependencyError`。
-- **Rationale**: 满足 FR-004/005/027 与宪法 VIII 的插件契约要求；与 `src/rag` 的 `BackendRegistry`/`factory` 形态一致；OpenAI 为内置参考实现，Gemini 收敛为已知不支持项并登记手册；新增提供方只需实现协议、登记并获得一致性检查。
+- **Decision**: 新增 `src/maple/llm/provider.py`（`ProviderAdapter` 协议与能力判定辅助）、`src/maple/llm/registry.py`（`ProviderRegistry`）、`src/maple/llm/providers/`（`openai.py` 适配器与 `gemini.py` 不支持声明）、`src/maple/llm/conformance.py`（可复用提供方一致性检查），由 `factory.py` 组合内置注册并提供 `create_llm(settings=None, *, registry=None)` 与能力查询；`LLM_PROVIDER=gemini` 在模型创建/能力解析阶段抛出 `LLMUnsupportedProviderError`，列出可用提供方与原因，不导入 `langchain_gemini`、不新增依赖；未注册提供方快速失败并列出已注册可用提供方；适配器懒加载，`ImportError`/`ModuleNotFoundError` 映射为 `LLMMissingDependencyError`。
+- **Rationale**: 满足 FR-004/005/027 与宪法 VIII 的插件契约要求；与 `src/maple/rag` 的 `BackendRegistry`/`factory` 形态一致；OpenAI 为内置参考实现，Gemini 收敛为已知不支持项并登记手册；新增提供方只需实现协议、登记并获得一致性检查。
 - **Alternatives considered**:
   - 在 `factory.py` 用 `if provider == ...` 硬编码分支：不满足“提供方可扩展且调用方不改动”，新增提供方要改工厂与测试。
   - 实现真实 Gemini 集成（改用其他 SDK 或等待 `langchain-gemini` 可用）：澄清结论选择 B，且在未修订宪法依赖约束前不可引入替代 SDK；单独立项处理。
@@ -32,7 +32,7 @@
 
 ## Decision 2: 统一类型化错误契约与提供方异常分类
 
-- **Decision**: 新增 `src/llm/errors.py`：`LLMErrorCategory` 与 `LLMError` 基类（`category`、`default_retryable`、可选 `retryable` 覆盖、`context` 安全标识）；子类覆盖配置、依赖缺失、能力/提供方不支持、校验、认证、限流、超时、连接、服务端、提供方兜底、内容策略、结构化输出、工具、Agent 上限、取消、会话/审批、追踪错误。提供方适配器提供 `classify_error(exc) -> LLMError`，将 OpenAI 超时/限流/认证/连接/5xx/内容策略/其他错误映射到对应类别并设置 `retryable`；`raise ... from exc` 保留原因链，对外消息不含原始异常细节与密钥。`ChatOpenAI` 构造显式传入 `timeout=settings.timeout_seconds` 与 `max_retries=0`（重试交由调用方按 `retryable` 决定，符合范围约定）。
+- **Decision**: 新增 `src/maple/llm/errors.py`：`LLMErrorCategory` 与 `LLMError` 基类（`category`、`default_retryable`、可选 `retryable` 覆盖、`context` 安全标识）；子类覆盖配置、依赖缺失、能力/提供方不支持、校验、认证、限流、超时、连接、服务端、提供方兜底、内容策略、结构化输出、工具、Agent 上限、取消、会话/审批、追踪错误。提供方适配器提供 `classify_error(exc) -> LLMError`，将 OpenAI 超时/限流/认证/连接/5xx/内容策略/其他错误映射到对应类别并设置 `retryable`；`raise ... from exc` 保留原因链，对外消息不含原始异常细节与密钥。`ChatOpenAI` 构造显式传入 `timeout=settings.timeout_seconds` 与 `max_retries=0`（重试交由调用方按 `retryable` 决定，符合范围约定）。
 - **Rationale**: 收敛宪法已知偏差 D-1；满足 FR-007/008 与原则 X；统一机器可读类别使客户端、Agent、工具与追踪共享同一语义；错误消息不泄露内部路径或密钥。
 - **Alternatives considered**:
   - 继续使用 `ValueError`/`RuntimeError`：违反 D-1 与原则 X，无法携带类别/可重试标记。
@@ -41,7 +41,7 @@
 
 ## Decision 3: `AgentService` 作为唯一 Agent 编排入口，兼容包装保留旧函数
 
-- **Decision**: 在 `src/llm/agent.py` 新增 `AgentService`（沿用 `*Service` 命名）负责编译/运行 Agent、会话、审批恢复与流式事件；`run`/`arun`/`resume`/`aresume`/`stream`/`astream` 方法使用 `create_agent` 与 `system_prompt` 构造，按配置启用 `HumanInTheLoopMiddleware`、工具安全中间件；如配置了 `response_model` 则 `response_format=ToolStrategy(response_model)`；`recursion_limit=max_iterations` 保持不变，捕获 `GraphRecursionError` 翻译为 `LLMAgentLimitError`。既有的 `chat_with_tools(...)` 保留原签名与 `ChatResponse` 返回类型，作为兼容包装委托 `AgentService.run`；若运行停在等待审批，旧包装抛出 `LLMApprovalRequiredError` 引导使用 `AgentService`，避免静默返回空成功。
+- **Decision**: 在 `src/maple/llm/agent.py` 新增 `AgentService`（沿用 `*Service` 命名）负责编译/运行 Agent、会话、审批恢复与流式事件；`run`/`arun`/`resume`/`aresume`/`stream`/`astream` 方法使用 `create_agent` 与 `system_prompt` 构造，按配置启用 `HumanInTheLoopMiddleware`、工具安全中间件；如配置了 `response_model` 则 `response_format=ToolStrategy(response_model)`；`recursion_limit=max_iterations` 保持不变，捕获 `GraphRecursionError` 翻译为 `LLMAgentLimitError`。既有的 `chat_with_tools(...)` 保留原签名与 `ChatResponse` 返回类型，作为兼容包装委托 `AgentService.run`；若运行停在等待审批，旧包装抛出 `LLMApprovalRequiredError` 引导使用 `AgentService`，避免静默返回空成功。
 - **Rationale**: 满足 FR-009~014、024；单一 Agent 构造路径与认证；兼容既有示例/调用方；`AgentService` 显式持有工具注册表、模型/能力、配置、会话存储与回调，避免模块级可变状态。
 - **Alternatives considered**:
   - 增加一组并行顶层 `run_agent` 自由函数并修改 `chat_with_tools` 返回新类型：破坏既有返回契约，且形成多个 Agent 入口，违反“单一机制”。
@@ -50,7 +50,7 @@
 
 ## Decision 4: 会话状态采用自有 `SessionStore` + 每轮裁剪，单次运行动态 checkpointer 仅承载中断
 
-- **Decision**: 新增 `src/llm/session.py`：`SessionStore` 协议（`load`/`save`/`delete`）与线程安全的 `InMemorySessionStore` 参考实现；`SessionState`（Pydantic 冻结模型）保存 `session_id`、经 `messages_to_dict` 序列化的消息列表、待审批请求列表；每轮执行前从存储加载历史（叠加 `request.history` 与当前提示），经 `trim_history(messages, history_max_messages)` 按“消息/工具调用组”原子块裁剪最旧内容，始终保留当前轮输入与完整工具调用配对；执行完成后把结果消息裁剪并保存回存储。每次 `run`/`stream` 使用新的局部 `InMemorySaver`，`thread_id` 为本次运行 ID；发生审批中断时把编译图/checkpointer/配置/待审批映射保存在服务实例的待处理会话表（加锁），`resume` 使用同一图与线程恢复，完成后保存最终消息并释放。同一服务实例对同一会话的并发 `run`/`resume` 通过活动会话集合拒绝并抛出 `LLMSessionError`；未知会话或已无待审批时 `resume` 抛出 `LLMSessionError`，确保重复恢复不重复执行工具。
+- **Decision**: 新增 `src/maple/llm/session.py`：`SessionStore` 协议（`load`/`save`/`delete`）与线程安全的 `InMemorySessionStore` 参考实现；`SessionState`（Pydantic 冻结模型）保存 `session_id`、经 `messages_to_dict` 序列化的消息列表、待审批请求列表；每轮执行前从存储加载历史（叠加 `request.history` 与当前提示），经 `trim_history(messages, history_max_messages)` 按“消息/工具调用组”原子块裁剪最旧内容，始终保留当前轮输入与完整工具调用配对；执行完成后把结果消息裁剪并保存回存储。每次 `run`/`stream` 使用新的局部 `InMemorySaver`，`thread_id` 为本次运行 ID；发生审批中断时把编译图/checkpointer/配置/待审批映射保存在服务实例的待处理会话表（加锁），`resume` 使用同一图与线程恢复，完成后保存最终消息并释放。同一服务实例对同一会话的并发 `run`/`resume` 通过活动会话集合拒绝并抛出 `LLMSessionError`；未知会话或已无待审批时 `resume` 抛出 `LLMSessionError`，确保重复恢复不重复执行工具。
 - **Rationale**: 实测 checkpointer 跨轮累积全部历史会导致会话状态无界；自有存储便于按上限裁剪、保持工具配对完整，并提供明确可替换的持久化边界（FR-010/013）。LangGraph checkpointer 作为单次运行中断状态载体符合其设计用途；进程内重启丢失会话/待审批可按假设接受并在手册说明。
 - **Alternatives considered**:
   - 全量使用 LangGraph checkpointer 作为多轮会话存储：状态无界、不可裁剪，且 `InMemorySaver` 非可替换的外部会话边界。
@@ -67,7 +67,7 @@
 
 ## Decision 6: 工具安全执行边界：声明/策略、超时、脱敏与统一追踪
 
-- **Decision**: `ToolRegistry` 继续位于 `src/llm/tools/registry.py`，扩展 `ToolDeclaration(side_effect: bool = True, required_scopes: tuple[str, ...] = ())`、`ToolPolicy(allowed_tools=None, denied_tools=frozenset(), granted_scopes=frozenset())`、`declare_tool(...)` 辅助元数据写入、`ToolRegistry(default_timeout_seconds=..., policy=...)`、`register` 声明读取与 `invoke`/`ainvoke` 统一执行核心。未声明副作用的工具按 `side_effect=True` 处理；策略禁止/未授权范围的工具不提供给 Agent，直接调用抛 `LLMToolPermissionError`；未知工具抛 `LLMToolNotFoundError`，重复注册抛 `LLMDuplicateToolError`；参数校验或执行失败返回结构化 `ToolResult(is_error=True, error_category=...)`，消息脱敏（不含原始异常文本、内部路径或密钥）。超时：同步调用使用守护线程/线程池并 `future.result(timeout)`，超时后不等待工作线程（Python 无法强杀线程，`shutdown(wait=False)`，限制写入文档）；异步调用使用 `asyncio.wait_for` 取消协程。Agent 侧通过私有 `AgentMiddleware` 的 `wrap_tool_call`/`awrap_tool_call` 将工具调用委托给 `ToolRegistry` 的同一超时/策略/脱敏/追踪逻辑，并构造带正确 `tool_call_id` 与 `artifact={"error_category": ...}` 的 `ToolMessage(status="error")`；每次工具执行产生 `tool_call` 追踪记录。既有演示工具显式声明：天气/订单/售后查询为只读，售后申请为副作用。
+- **Decision**: `ToolRegistry` 继续位于 `src/maple/llm/tools/registry.py`，扩展 `ToolDeclaration(side_effect: bool = True, required_scopes: tuple[str, ...] = ())`、`ToolPolicy(allowed_tools=None, denied_tools=frozenset(), granted_scopes=frozenset())`、`declare_tool(...)` 辅助元数据写入、`ToolRegistry(default_timeout_seconds=..., policy=...)`、`register` 声明读取与 `invoke`/`ainvoke` 统一执行核心。未声明副作用的工具按 `side_effect=True` 处理；策略禁止/未授权范围的工具不提供给 Agent，直接调用抛 `LLMToolPermissionError`；未知工具抛 `LLMToolNotFoundError`，重复注册抛 `LLMDuplicateToolError`；参数校验或执行失败返回结构化 `ToolResult(is_error=True, error_category=...)`，消息脱敏（不含原始异常文本、内部路径或密钥）。超时：同步调用使用守护线程/线程池并 `future.result(timeout)`，超时后不等待工作线程（Python 无法强杀线程，`shutdown(wait=False)`，限制写入文档）；异步调用使用 `asyncio.wait_for` 取消协程。Agent 侧通过私有 `AgentMiddleware` 的 `wrap_tool_call`/`awrap_tool_call` 将工具调用委托给 `ToolRegistry` 的同一超时/策略/脱敏/追踪逻辑，并构造带正确 `tool_call_id` 与 `artifact={"error_category": ...}` 的 `ToolMessage(status="error")`；每次工具执行产生 `tool_call` 追踪记录。既有演示工具显式声明：天气/订单/售后查询为只读，售后申请为副作用。
 - **Rationale**: 实测 `create_agent` 对普通工具异常原样上抛（会泄露异常文本），因此必须在 Agent 路径增加受控边界；结构化 `ToolResult` 与 `ToolMessage.artifact` 保留错误类别供响应构建与测试断言；同步/异步共享一套规则满足 FR-015~018、025。
 - **Alternatives considered**:
   - 仅使用 `ToolErrorMiddleware`：能阻止原始异常泄露，但缺少超时、策略、声明与工具级追踪/类别元数据，且不能覆盖直接 `ToolRegistry.invoke` 路径。
@@ -85,7 +85,7 @@
 
 ## Decision 8: 可观测性与敏感信息策略
 
-- **Decision**: 保留 `src/llm/tracing.py` 现有公开函数签名（`trace`、`build_callbacks`、`flush_tracing`、`is_tracing_enabled`、`get_langfuse_handler`、`check_tracing_auth`），扩展 `trace` 上下文管理器以支持安全 `metadata` 与状态/错误类别/可重试标记/耗时/用量上报；无凭据或关闭时保持空操作；`check_tracing_auth` 失败改为 `LLMTracingError`（不包含原始异常敏感细节，保留 `__cause__`）。内容级输入输出记录由环境变量 `LLM_TRACE_CONTENT` 显式控制，默认 `false`（仅记录操作、提供方/模型、状态、错误类别/可重试、耗时、用量/计数、会话/工具标识与安全摘要）；设为 `true` 时对内容记录执行脱敏（屏蔽已配置 API Key/Langfuse 密钥值及相关敏感字段）后再上报；追踪输入默认不记录完整文档/向量/密钥。模型调用、结构化输出、Agent 运行/恢复、审批决策与每次工具执行分别创建追踪 span 并写入安全元数据；RAG 现有 `trace(...)` 调用方式与测试替身签名保持兼容。库模块日志统一使用 `logging`，不 `print`。
+- **Decision**: 保留 `src/maple/llm/tracing.py` 现有公开函数签名（`trace`、`build_callbacks`、`flush_tracing`、`is_tracing_enabled`、`get_langfuse_handler`、`check_tracing_auth`），扩展 `trace` 上下文管理器以支持安全 `metadata` 与状态/错误类别/可重试标记/耗时/用量上报；无凭据或关闭时保持空操作；`check_tracing_auth` 失败改为 `LLMTracingError`（不包含原始异常敏感细节，保留 `__cause__`）。内容级输入输出记录由环境变量 `LLM_TRACE_CONTENT` 显式控制，默认 `false`（仅记录操作、提供方/模型、状态、错误类别/可重试、耗时、用量/计数、会话/工具标识与安全摘要）；设为 `true` 时对内容记录执行脱敏（屏蔽已配置 API Key/Langfuse 密钥值及相关敏感字段）后再上报；追踪输入默认不记录完整文档/向量/密钥。模型调用、结构化输出、Agent 运行/恢复、审批决策与每次工具执行分别创建追踪 span 并写入安全元数据；RAG 现有 `trace(...)` 调用方式与测试替身签名保持兼容。库模块日志统一使用 `logging`，不 `print`。
 - **Rationale**: 满足 FR-019/020、原则 III/XI 与澄清后的内容策略；保留已有函数签名确保 RAG 测试基线无需修改断言即可通过；默认关闭内容记录符合新开关默认关闭与敏感信息保护约束。
 - **Alternatives considered**:
   - 继续默认记录完整消息与系统提示：违反原则 XI 的原始查询文本限制，且缺少显式开关。
@@ -94,7 +94,7 @@
 
 ## Decision 9: 测试与兼容策略
 
-- **Decision**: 先恢复 `tests/conftest.py`（隔离 `llm.config.load_env`、`llm.tracing.load_env`、`rag.config.load_env` 并清理全部 LLM/RAG/Langfuse 环境变量，含新增 `LLM_TIMEOUT_SECONDS`、`LLM_MAX_ITERATIONS`、`LLM_HISTORY_MAX_MESSAGES`、`LLM_TOOL_TIMEOUT_SECONDS`、`LLM_TRACE_CONTENT`）与 8 个既有 `tests/test_rag_*.py`，断言不改；新增 LLM/Agent 测试使用自定义假 `BaseChatModel`（支持 `bind_tools`、同步/异步、流式 chunk、usage 元数据、可控超时/异常/工具调用序列），并以真实 `create_agent`（非 mock）覆盖 Agent 循环、结构化输出、审批中断-恢复、流式与迭代上限；工具/追踪/会话存储使用测试替身覆盖异常与降级。`chat_with_tools` 兼容包装保持旧参数与 `ChatResponse` 返回，供既有调用方继续工作。
+- **Decision**: 先恢复 `tests/conftest.py`（隔离 `maple.llm.config.load_env`、`maple.llm.tracing.load_env`、`maple.rag.config.load_env` 并清理全部 LLM/RAG/Langfuse 环境变量，含新增 `LLM_TIMEOUT_SECONDS`、`LLM_MAX_ITERATIONS`、`LLM_HISTORY_MAX_MESSAGES`、`LLM_TOOL_TIMEOUT_SECONDS`、`LLM_TRACE_CONTENT`）与 8 个既有 `tests/test_rag_*.py`，断言不改；新增 LLM/Agent 测试使用自定义假 `BaseChatModel`（支持 `bind_tools`、同步/异步、流式 chunk、usage 元数据、可控超时/异常/工具调用序列），并以真实 `create_agent`（非 mock）覆盖 Agent 循环、结构化输出、审批中断-恢复、流式与迭代上限；工具/追踪/会话存储使用测试替身覆盖异常与降级。`chat_with_tools` 兼容包装保持旧参数与 `ChatResponse` 返回，供既有调用方继续工作。
 - **Rationale**: 满足 FR-024/025、D-4 澄清结论与宪法质量门禁；真实 `create_agent` + 假模型可在离线环境下验证真实执行路径；恢复 RAG 基线保护共享追踪与配置改动不破坏既有能力。
 - **Alternatives considered**:
   - 只新增 LLM 测试不恢复 RAG 基线：澄清已选择 A 且 D-4 要求修改核心逻辑/共享抽象前恢复；不恢复无法证明共享追踪改动无回归。

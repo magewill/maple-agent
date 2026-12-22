@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from llm.contracts import (
+from maple.llm.contracts import (
     AgentCompletedEvent,
     AgentResponse,
     AgentStreamEvent,
@@ -29,7 +29,7 @@ from llm.contracts import (
     ToolResultEvent,
     ToolStartEvent,
 )
-from llm.errors import (
+from maple.llm.errors import (
     LLMAgentLimitError,
     LLMApprovalRequiredError,
     LLMAuthenticationError,

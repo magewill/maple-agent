@@ -2,7 +2,7 @@
 
 **Feature**: `002-rag-backend-interface` | **Date**: 2026-12-20 | **Plan**: [plan.md](./plan.md)
 
-本契约规定 `src/rag/` 对调用方与后续数据库适配器公开的接口、配置、能力协商、错误与扩展规则。数据模型字段与校验细则见 [data-model.md](../data-model.md)；本文件聚焦行为契约与实现者义务。
+本契约规定 `src/maple/rag/` 对调用方与后续数据库适配器公开的接口、配置、能力协商、错误与扩展规则。数据模型字段与校验细则见 [data-model.md](../data-model.md)；本文件聚焦行为契约与实现者义务。
 
 ## 1. 调用方公共入口
 
@@ -27,11 +27,11 @@
 
 - 查询、过滤、检索结果不构成指令执行；检索到的 `content` MUST 作为不可信数据返回并保留来源元数据。
 - 空集合或过滤无命中的合法检索 MUST 返回 `RetrievalResult(items=[])`（非错误）；连接失败、超时、校验失败、能力不支持、集合不存在 MUST 抛类型化错误。
-- 所有操作 MUST 通过 `llm.tracing.trace` 记录安全元数据（操作名 `rag.<operation>`），未配置 Langfuse 时为空操作；输入输出不得包含文档内容、查询原文、向量、密钥或完整连接串。
+- 所有操作 MUST 通过 `maple.llm.tracing.trace` 记录安全元数据（操作名 `rag.<operation>`），未配置 Langfuse 时为空操作；输入输出不得包含文档内容、查询原文、向量、密钥或完整连接串。
 
 ## 2. 后端适配器协议（`RagBackend`）
 
-适配器 MUST 实现 `src/rag/backend.py` 中的 `RagBackend` 协议，并满足下列行为契约：
+适配器 MUST 实现 `src/maple/rag/backend.py` 中的 `RagBackend` 协议，并满足下列行为契约：
 
 | 成员 | 签名 | 实现义务 |
 |---|---|---|
@@ -88,7 +88,7 @@ Embedder.embed_documents(texts: Sequence[str]) -> list[list[float]]
 |---|---|---|
 | `RAG_BACKEND` | 是 | 选择已注册后端；去空白并小写；未设置/为空抛 `RagConfigurationError` 并包含 `RAG_BACKEND` |
 | `RAG_EMBEDDING_DIMENSION` | 否 | 正整数；必须为可解析正整数，否则 `RagConfigurationError` 并包含变量名 |
-| 适配器专属变量 | 由适配器决定 | 由适配器使用 `rag.config.require_env(name)` 读取；缺失时报出变量名；禁止在错误中包含值 |
+| 适配器专属变量 | 由适配器决定 | 由适配器使用 `maple.rag.config.require_env(name)` 读取；缺失时报出变量名；禁止在错误中包含值 |
 
 规则：
 
@@ -103,7 +103,7 @@ Embedder.embed_documents(texts: Sequence[str]) -> list[list[float]]
   - `ids()` 返回升序列表；`get` 未命中抛 `RagConfigurationError`，消息包含可用标识；
   - `create(settings)` 调用 `loader(settings)`，捕获 `ImportError`/`ModuleNotFoundError` 转为 `RagMissingDependencyError`，校验返回后端的 `capabilities.backend_id` 与所选标识一致。
 - `factory.create_backend(settings, registry=None)` 使用内置注册表（当前仅登记 `memory` 的懒加载器）；新适配器接入只需：
-  1. 在 `src/rag/backends/<name>.py` 实现 `RagBackend`（厂商 SDK 在 loader 被调用后或方法内延迟导入）；
+  1. 在 `src/maple/rag/backends/<name>.py` 实现 `RagBackend`（厂商 SDK 在 loader 被调用后或方法内延迟导入）；
   2. 在组合根 `factory.py` 增加一条懒加载登记（或调用方传入自定义 `BackendRegistry`）；
   3. 使用 `run_conformance` 通过必选契约检查并在环境中设置 `RAG_BACKEND=<name>` 及所需变量。
 - 接入 MUST NOT 修改 `RagService`、`contracts.py`、`negotiation.py`、`fusion.py`、其他适配器或调用方业务代码。
@@ -117,7 +117,7 @@ Embedder.embed_documents(texts: Sequence[str]) -> list[list[float]]
 
 ## 8. 契约一致性套件契约
 
-- 模块：`src/rag/conformance.py`；公共函数 `run_conformance(backend_factory, *, backend_id=None) -> ConformanceReport`。
+- 模块：`src/maple/rag/conformance.py`；公共函数 `run_conformance(backend_factory, *, backend_id=None) -> ConformanceReport`。
 - `backend_factory` 为无参可调用对象，返回待验证的 `RagBackend` 实例；套件不依赖 pytest、网络或外部服务，使用唯一测试集合名并在结束时清理。
 - 必选检查项至少包含：`capabilities_valid`、`collection_lifecycle`、`missing_collection_error`、`empty_retrieval`、`upsert_idempotent`、`retrieval_modes_and_scores`、`metadata_filter_eq`、`declared_filter_operators`、`delete_by_ids_idempotent`、`filter_delete_if_supported`、`scores_and_order_invariants`。
 - `ConformanceReport` 含逐项 `ConformanceCheckResult(name, passed, message)`、`passed` 属性与 `failed_names` 属性；单项失败不中断后续检查。

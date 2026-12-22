@@ -3,13 +3,13 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from rag import config as config_module
-from rag.config import (
+from maple.rag import config as config_module
+from maple.rag.config import (
     RagSettings,
     load_rag_settings,
     require_env,
 )
-from rag.errors import RagConfigurationError
+from maple.rag.errors import RagConfigurationError
 
 
 def test_rag_settings_model_validation_and_freeze() -> None:

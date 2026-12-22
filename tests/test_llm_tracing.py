@@ -8,22 +8,22 @@ import pytest
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-from llm.agent import AgentService
-from llm.client import chat, chat_structured, stream_chat
-from llm.contracts import (
+from maple.llm.agent import AgentService
+from maple.llm.client import chat, chat_structured, stream_chat
+from maple.llm.contracts import (
     ApprovalDecision,
     ChatRequest,
     SessionState,
 )
-from llm.errors import (
+from maple.llm.errors import (
     LLMCancelledError,
     LLMErrorCategory,
     LLMTimeoutError,
     LLMTracingError,
 )
-from llm.session import InMemorySessionStore
-from llm.tools.registry import ToolRegistry, declare_tool
-from llm.tracing import (
+from maple.llm.session import InMemorySessionStore
+from maple.llm.tools.registry import ToolRegistry, declare_tool
+from maple.llm.tracing import (
     build_callbacks,
     check_tracing_auth,
     flush_tracing,
@@ -133,7 +133,7 @@ def test_tracing_enabled_and_callback_merge(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
     assert is_tracing_enabled() is True
     sentinel = object()
-    monkeypatch.setattr("llm.tracing.get_langfuse_handler", lambda: sentinel)
+    monkeypatch.setattr("maple.llm.tracing.get_langfuse_handler", lambda: sentinel)
     custom = object()
     assert build_callbacks([custom]) == [custom, sentinel]
 
@@ -204,7 +204,7 @@ def test_trace_context_records_safe_metadata_and_error_state(
 ) -> None:
     monkeypatch.setenv("LLM_API_KEY", "sk-secret-value")
     fake_client = _FakeClient()
-    monkeypatch.setattr("llm.tracing.is_tracing_enabled", lambda: True)
+    monkeypatch.setattr("maple.llm.tracing.is_tracing_enabled", lambda: True)
     monkeypatch.setattr("langfuse.get_client", lambda: fake_client)
 
     with trace(
@@ -248,9 +248,9 @@ def test_caller_spans_safe_metadata_default_and_content_enabled(
 ) -> None:
     records: list[dict[str, Any]] = []
     fake_trace = _record_fake_trace(records)
-    monkeypatch.setattr("llm.client.trace", fake_trace)
-    monkeypatch.setattr("llm.agent.trace", fake_trace)
-    monkeypatch.setattr("llm.tools.registry.trace", fake_trace)
+    monkeypatch.setattr("maple.llm.client.trace", fake_trace)
+    monkeypatch.setattr("maple.llm.agent.trace", fake_trace)
+    monkeypatch.setattr("maple.llm.tools.registry.trace", fake_trace)
     monkeypatch.setenv("LLM_API_KEY", "sk-secret-value")
     monkeypatch.delenv("LLM_TRACE_CONTENT", raising=False)
 
@@ -381,8 +381,8 @@ def test_content_enabled_trace_redacts_secrets_for_callers(
 ) -> None:
     records: list[dict[str, Any]] = []
     fake_trace = _record_fake_trace(records)
-    monkeypatch.setattr("llm.client.trace", fake_trace)
-    monkeypatch.setattr("llm.tools.registry.trace", fake_trace)
+    monkeypatch.setattr("maple.llm.client.trace", fake_trace)
+    monkeypatch.setattr("maple.llm.tools.registry.trace", fake_trace)
     monkeypatch.setenv("LLM_API_KEY", "sk-secret-value")
     monkeypatch.setenv("LLM_TRACE_CONTENT", "true")
 
@@ -414,7 +414,7 @@ def test_tracing_sdk_failures_degrade_without_breaking_chat_or_flush(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("LLM_API_KEY", "sk-secret-value")
-    monkeypatch.setattr("llm.tracing.is_tracing_enabled", lambda: True)
+    monkeypatch.setattr("maple.llm.tracing.is_tracing_enabled", lambda: True)
 
     class _BadSdkClient:
         def start_as_current_observation(self, **kwargs: Any) -> Any:
@@ -509,9 +509,9 @@ def test_caller_trace_outputs_include_duration_usage_and_retryable(
 ) -> None:
     records: list[dict[str, Any]] = []
     fake_trace = _record_fake_trace(records)
-    monkeypatch.setattr("llm.client.trace", fake_trace)
-    monkeypatch.setattr("llm.agent.trace", fake_trace)
-    monkeypatch.setattr("llm.tools.registry.trace", fake_trace)
+    monkeypatch.setattr("maple.llm.client.trace", fake_trace)
+    monkeypatch.setattr("maple.llm.agent.trace", fake_trace)
+    monkeypatch.setattr("maple.llm.tools.registry.trace", fake_trace)
 
     model = ScriptedChatModel(
         responses=[make_ai_message("hi", usage=(3, 4), finish_reason="stop")]
@@ -538,11 +538,11 @@ def test_caller_trace_outputs_include_duration_usage_and_retryable(
 def test_approval_validation_failure_creates_resume_span(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from llm.contracts import ToolPolicy  # noqa: F401
+    from maple.llm.contracts import ToolPolicy  # noqa: F401
 
     records: list[dict[str, Any]] = []
     fake_trace = _record_fake_trace(records)
-    monkeypatch.setattr("llm.agent.trace", fake_trace)
+    monkeypatch.setattr("maple.llm.agent.trace", fake_trace)
     approve_model = ScriptedChatModel(
         responses=[
             make_ai_message(
