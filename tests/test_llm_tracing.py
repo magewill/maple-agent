@@ -452,6 +452,12 @@ def test_redaction_covers_short_secrets_urls_and_mapping_keys(
     assert redacted["api_key"] == "[REDACTED]"
     assert redacted["nested"] == {"token": "[REDACTED]"}
     assert redacted["safe"] == "[REDACTED]"
+    assert redact_trace_value(
+        "Authorization: Bearer sk-abc123456789"
+    ) == "Authorization: [REDACTED]"
+    assert redact_trace_value(
+        "authorization: Basic dXNlcjpwYXNz"
+    ) == "authorization: [REDACTED]"
 
 
 def test_agent_response_and_approval_summaries_redact_secrets(

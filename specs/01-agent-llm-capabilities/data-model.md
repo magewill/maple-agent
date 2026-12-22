@@ -48,7 +48,6 @@
 - `ProviderConformanceReport`：`provider_id: str`（非空）、`results: list[ProviderConformanceCheckResult]`；只读属性 `passed: bool`（非空且全部通过）、`failed_names: list[str]`。
 
 ### 1.5 MCP 工具源配置与适配器契约（冻结）
-
 `McpTransport = StrEnum("stdio", "http", "sse")`。
 
 `McpServerConfig`（冻结，`hide_input_in_errors=True`，`extra="forbid"`，`env`/`headers`/`tool_declarations` 为不可变映射）：
@@ -71,6 +70,14 @@
 `McpSettings`（冻结，`extra="forbid"`）：`servers: tuple[McpServerConfig, ...]`，`server_id` 在集合内唯一。`MCP_SERVERS` JSON 支持 `{"server_id": {...}}` 对象映射（自动填充并校验 `server_id`）或对象数组。
 
 适配器协议：`McpAdapter` 要求 `async list_tools() -> Sequence[BaseTool]`，返回项须为 `StructuredTool`（非 `StructuredTool` 在发现阶段抛 `LLMMcpError`）；`McpAdapterFactory = Callable[[McpServerConfig], McpAdapter]`；`build_mcp_adapter(config) -> McpAdapter` 懒加载官方 `langchain.mcp.MCPAdapter`。`McpToolProvider.get_tools()` 仅处理启用服务端，按原始名过滤、命名空间化为 `server_id__tool`（超 64 字符追加稳定哈希后缀），冲突抛 `LLMMcpError`；转换工具保留描述/schema/`mcp` 元数据，写入 `metadata["maple_mcp"]={"server_id","original_name","transport"}` 与 `maple_tool_declaration`。
+
+### 1.6 Agent 一致性与通用验证报告（冻结）
+
+- `AgentConformanceCheckResult`：`name: str`（非空）、`passed: bool`、`message: str`（非空）、`duration_ms: float | None`（非负，默认 `None`）、`error_type: str | None`（失败异常类型名，默认 `None`）、`error_category: LLMErrorCategory | None`（失败 LLM 错误类别，默认 `None`）、`retryable: bool | None`（失败是否可重试，默认 `None`）。
+- 不变量：`passed=True` 时三项错误诊断字段均为 `None`；`retryable` 非 `None` 时必须同时提供 `error_category`；旧调用方仅提供 `name`/`passed`/`message` 保持兼容。
+- `AgentConformanceReport`：`model: str | None`、`provider: str | None`、`results: list[AgentConformanceCheckResult]`；只读属性 `passed: bool`（结果非空且全部通过；空报告为 `False`）、`failed_names: list[str]`、`passed_count: int`、`failed_count: int`；方法 `failures() -> list[AgentConformanceCheckResult]`。
+- 兼容别名：`maple.llm.verification` 中 `CheckResult = AgentConformanceCheckResult`、`VerificationReport = AgentConformanceReport`；`CheckSuite` 构造校验异常项并抛 `LLMValidationError`，检查只能返回 `str | None`（其他返回值记为 `LLMValidationError` 失败），每项结果均填充 `duration_ms`。
+- `AgentConformanceRunner` 共 21 项检查，按 `offline`（9 项）与 `live`（12 项）分组；`include`/`exclude` 仅接受已知检查名称序列，`groups` 仅接受 `"offline"`/`"live"`，非法参数抛 `LLMValidationError`；`exclude` 优先于 `include`，过滤为空得到空报告（`passed=False`）。
 
 ## 2. 模型调用契约
 
@@ -170,7 +177,7 @@
 | `decision` | `Literal["approve", "reject"]` | — | 仅批准/拒绝，不支持编辑或代答 |
 | `reason` | `str \| None` | `None` | 拒绝原因（可选）；不进入敏感日志 |
 
-`ApprovalDecisionType = Literal["approve", "reject"]`。恢复校验：决定列表必须与当前待审批项按 `tool_call_id` 一一对应，缺少、重复或未知 ID 抛出 `LLMValidationError`；无待审批会话或重复恢复抛出 `LLMSessionError`。
+`ApprovalDecisionType = Literal["approve", "reject"]`。`ApprovalDecision.for_pending(pending_approvals, *, approve, reason=None)` 为全部待审批项生成统一 `approve`/`reject` 决定（批准时 `reason=None`，拒绝时使用传入原因）。恢复校验：决定列表必须与当前待审批项按 `tool_call_id` 一一对应，缺少、重复或未知 ID 抛出 `LLMValidationError`；无待审批会话或重复恢复抛出 `LLMSessionError`。
 
 ## 5. Agent 与会话契约
 

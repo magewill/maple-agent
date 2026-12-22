@@ -45,6 +45,8 @@
 - 失败不得伪装为空回复、空 `ToolResult` 列表或默认成功结果；合法空结果（如空历史）与失败可区分。
 - 工具执行失败以 `ToolResult(is_error=True, error_category=..., retryable=...)` 返回；`retryable` 来自原始 `LLMError.retryable`（超时/连接类为 `True`），`ToolMessage.artifact` 与 `tool_call` 追踪同步携带该标记，成功结果不得标记 `retryable=True`。
 - 旧兼容入口 `chat_with_tools` 在运行停在等待审批时抛出 `LLMApprovalRequiredError`，不得静默丢弃待审批状态。
+- 验证器与通用检查框架：检查函数返回非 `str`/`None` 值视为 `LLMValidationError` 失败而非通过；失败详情经 `safe_error_message` 脱敏与长度限制（默认不超过 400 字符），异常字符串化/脱敏失败回退为异常类型名；进度回调异常只记录不含原始消息的警告日志，不中断后续检查。
+- 脱敏模式同时覆盖 `Authorization: Bearer|Basic|Token <credential>` 头部凭据，替换整个凭据值。
 - MCP 错误使用 `LLMMcpError`（`category=mcp`，默认 `retryable=False`）与子类 `LLMMcpConnectionError`（`retryable=True`）；可选依赖缺失映射为 `LLMMissingDependencyError`，MCP 超时映射为 `LLMTimeoutError`。对外消息不得包含 URL、请求头/环境变量、原始服务端错误文本或密钥。
 
 ## 4. 提供方契约
@@ -87,7 +89,8 @@ class LLMClient:
     def __init__(self, llm: BaseChatModel | None = None,
                  callbacks: Sequence[BaseCallbackHandler] | None = None, *,
                  settings: LLMSettings | None = None, registry: ProviderRegistry | None = None,
-                 capabilities: ProviderCapabilities | None = None) -> None: ...
+                 capabilities: ProviderCapabilities | None = None,
+                 enable_tracing: bool | None = None) -> None: ...
     def chat(self, request: ChatRequest, llm=None, callbacks=None, *, settings=None,
              registry=None, capabilities=None) -> ChatResponse: ...
     async def achat(...) -> ChatResponse: ...
@@ -95,6 +98,11 @@ class LLMClient:
     async def astream_chat(...) -> AsyncIterator[ChatStreamEvent]: ...
     def chat_structured(...) -> ResponseModelT: ...
     async def achat_structured(...) -> ResponseModelT: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(... ) -> None: ...
+    async def __aenter__(self) -> Self: ...
+    async def __aexit__(... ) -> None: ...
 
 # 兼容入口：委托默认 LLMClient 实例，签名与行为保持不变
 def chat(request: ChatRequest, llm: BaseChatModel | None = None,
@@ -108,8 +116,8 @@ def chat_structured(...) -> ResponseModelT: ...
 async def achat_structured(...) -> ResponseModelT: ...
 ```
 
-- OOP 服务类：`LLMClient` 封装模型解析、错误映射、结构化输出绑定、流式资源清理与追踪；构造参数作为实例默认依赖，方法同名参数优先覆盖，全部未提供时按环境配置与注册表解析。
-- 其他 OOP 服务类：`LLMConfig`（配置加载）、`ProviderFactory`（提供方注册表/模型/能力构造）、`TracingService`（追踪开关/载荷/span/降级）、`ProviderConformanceRunner`（提供方一致性检查）；模块级同名函数保留为兼容委托入口，签名与行为不变。
+- OOP 服务类：`LLMClient` 封装模型解析、错误映射、结构化输出绑定、流式资源清理、追踪与生命周期；构造参数作为实例默认依赖（含 `enable_tracing`），方法同名参数优先覆盖，全部未提供时按环境配置与注册表解析。`close()` 刷新全局追踪缓冲（`enable_tracing=False` 时跳过），不关闭底层模型/传输；`with`/`async with` 退出时自动调用（异步退出经工作线程），已有业务异常时关闭失败仅记录警告、不覆盖原异常。
+- 其他 OOP 服务类：`LLMConfig`（配置加载）、`ProviderFactory`（提供方注册表/模型/能力构造）、`TracingService`（追踪开关/载荷/span/降级）、`ProviderConformanceRunner`（提供方一致性检查）、`AgentConformanceRunner`（通用 Agent 能力验证）、`CheckSuite`（通用检查执行）；模块级同名函数保留为兼容委托入口，签名与行为不变。
 
 - 模型解析：`llm` 提供时直接使用（若同时提供 `capabilities` 则按其校验能力，否则视为测试替身/外部注入模型并假定支持所需能力）；`llm is None` 时以 `settings or load_settings()` 经注册表/工厂创建模型并取得能力声明。响应中的 `provider`/`model` 在由配置创建时填入，注入模型未提供元数据时为 `None`。
 - 消息转换：`request.system_prompt` 非空时作为首条 `SystemMessage`，随后依次为 `request.history` 与本次 `HumanMessage(prompt)`；空/纯空白系统提示与非法输入在构造/调用模型前被拒绝（`ChatRequest` 校验抛 Pydantic `ValidationError`，运行期参数校验抛 `LLMValidationError`），不触达模型。
@@ -139,14 +147,24 @@ class AgentService:
                  response_model: type[BaseModel] | None = None,
                  session_store: SessionStore | None = None,
                  tool_policy: ToolPolicy | None = None,
-                 tool_timeout_seconds: float | None = None) -> None: ...
+                 tool_timeout_seconds: float | None = None,
+                 enable_tracing: bool | None = None) -> None: ...
 
     def run(self, request: ChatRequest, *, session_id: str | None = None) -> AgentResponse: ...
     async def arun(self, request: ChatRequest, *, session_id: str | None = None) -> AgentResponse: ...
     def resume(self, session_id: str, decisions: Sequence[ApprovalDecision]) -> AgentResponse: ...
     async def aresume(self, session_id: str, decisions: Sequence[ApprovalDecision]) -> AgentResponse: ...
+    def decide(self, session_id: str, response: AgentResponse[Any], *,
+               approve: bool, reason: str | None = None) -> AgentResponse: ...
+    async def adecide(self, session_id: str, response: AgentResponse[Any], *,
+                      approve: bool, reason: str | None = None) -> AgentResponse: ...
     def stream(self, request: ChatRequest, *, session_id: str | None = None) -> Iterator[AgentStreamEvent]: ...
-    def astream(self, request: ChatRequest, *, session_id: str | None = None) -> AsyncIterator[AgentStreamEvent]: ...
+    async def astream(self, request: ChatRequest, *, session_id: str | None = None) -> AsyncIterator[AgentStreamEvent]: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(... ) -> None: ...
+    async def __aenter__(self) -> Self: ...
+    async def __aexit__(... ) -> None: ...
 ```
 
 - 构造校验：`system_prompt` 非空、`max_iterations >= 1`、`history_max_messages >= 1`、`tool_timeout_seconds > 0`、`response_model` 为 Pydantic `BaseModel` 子类；直接参数在加载配置/创建模型前校验并抛 `LLMValidationError`。默认值取 `settings` 中对应配置（`default_max_iterations`、`history_max_messages`、`tool_timeout_seconds`）或模块默认值；未显式注入 `session_store` 时每个 `AgentService` 实例持有独立的 `InMemorySessionStore`。传入既有 `ToolRegistry` 时不得同时指定 `tool_policy` 或 `tool_timeout_seconds`（应在注册表配置），否则抛 `LLMValidationError`。
@@ -155,7 +173,9 @@ class AgentService:
 - 无工具且未配置结构化输出时仍可使用 Agent 基本对话（无工具调用）。
 - `run`：无 `session_id` 时按 `request.history` + 当前输入单次无状态执行；有 `session_id` 时合并会话已存消息与 `request.history`，按 `history_max_messages` 裁剪后执行，成功/等待审批后将裁剪结果写入 `session_store`。`AgentService` 使用构造时固定的 `system_prompt`，`ChatRequest.system_prompt` 非空时抛 `LLMValidationError`，避免会话历史累积重复系统消息；会话存储存在 `pending_approvals` 但服务无 continuation 时新 `run`/`stream` 抛 `LLMSessionError`。响应按 [data-model.md §5.2](../data-model.md#52-agentresponse冻结泛型参数为结构化结果类型未配置时为-basemodel--none) 构建，包含有序工具调用记录、用量（仅本次运行新生成消息聚合）、会话标识与结构化结果（强类型校验）。配置 `response_model` 成功时 `structured_output` 为强类型对象，`content` 保留最后助手消息文本（可为空字符串），两者允许并存且 `structured_output` 为权威结构化结果。
 - 会话并发：同一服务实例同一 `session_id` 存在进行中操作时，新请求立即抛 `LLMSessionError`，不损坏状态；不同会话互不影响；未知 `session_id` 的 `run` 视为新会话。
-- 副作用审批：工具声明 `side_effect=True` 或未声明时，命中即通过 `HumanInTheLoopMiddleware` 在工具执行前中断；带 `session_id` 的 `run`/`arun` 返回 `status="awaiting_approval"` 与待审批项（工具名、调用标识、参数摘要），无 `session_id` 的调用无法暂停恢复，在工具执行前抛 `LLMApprovalRequiredError`。`resume(session_id, decisions)` 校验决定与待审批项按 `tool_call_id` 一一对应且必须与既有提交决定一致（重试时改变决定抛 `LLMValidationError`），以 `Command(resume={"decisions": [...]})` 恢复同一会话；批准后同一调用仅执行一次；拒绝后工具不执行、记录为 `rejected` 并由模型继续生成最终回复；无待审批项或重复恢复抛 `LLMSessionError`。恢复失败时保留待审批 continuation 与 `SessionState.pending_approvals`、释放活动会话标记，允许以相同决定重试恢复；仅在完成或进入新审批轮次时清除/替换待审批状态。不提供同步审批回调 API。
+- 副作用审批：工具声明 `side_effect=True` 或未声明时，命中即通过 `HumanInTheLoopMiddleware` 在工具执行前中断；带 `session_id` 的 `run`/`arun` 返回 `status="awaiting_approval"` 与待审批项（工具名、调用标识、参数摘要），无 `session_id` 的调用无法暂停恢复，在工具执行前抛 `LLMApprovalRequiredError`。`resume(session_id, decisions)` 校验决定与待审批项按 `tool_call_id` 一一对应且必须与既有提交决定一致（重试时改变决定抛 `LLMValidationError`），以 `Command(resume={"decisions": [...]})` 恢复同一会话；批准后同一调用仅执行一次；拒绝后工具不执行、记录为 `rejected` 并由模型继续生成最终回复；无待审批项或重复恢复抛 `LLMSessionError`。恢复失败时保留待审批 continuation 与 `SessionState.pending_approvals`、释放活动会话标记，允许以相同决定重试恢复；仅在完成或进入新审批轮次时清除/替换待审批状态。不提供同步审批回调 API。`ApprovalDecision.for_pending(pending_approvals, *, approve, reason=None)` 生成统一决定；`decide`/`adecide` 校验响应状态为 `awaiting_approval`、待审批项非空且非空 `response.session_id` 与入参一致，再委托 `resume`/`aresume`（保留并发锁、审批校验与幂等保护）。
+- 生命周期：`AgentService.close()` 与 `LLMClient.close()` 语义一致（仅刷新全局追踪缓冲，`enable_tracing=False` 跳过；`with`/`async with` 自动调用，异步退出在工作线程执行；已有业务异常时关闭失败只记录警告不覆盖原异常）。
+- 追踪开关：`enable_tracing=False` 在服务执行期间关闭内部 span 与 Langfuse 回调但保留业务回调；`None`/`True` 按环境开关决定且不强制要求凭据；流式生成器逐迭代维护覆盖，暂停 `yield` 期间不泄漏。
 - 审批与流式：`stream`/`astream` 遇到审批中断时输出 `ApprovalRequiredEvent` 并结束该次流（不输出完成事件），无 `session_id` 时抛 `LLMApprovalRequiredError`；产出 `AgentCompletedEvent`/`ApprovalRequiredEvent` 前释放会话活动标记，调用方可在保持生成器引用时调用 `resume`；恢复使用 `resume`/`aresume`。
 - 历史裁剪：`trim_history(messages, max_messages)` 以消息/工具调用组为原子块裁剪最旧历史，保留当前轮输入及完整工具调用与结果配对；不产生孤立 `ToolMessage` 或悬空工具调用。
 - 失败不保存部分状态：除成功或进入等待审批外，异常路径不覆盖既有 `SessionState`。
@@ -166,7 +186,8 @@ def chat_with_tools(request: ChatRequest, system_prompt: str,
                     tools: Sequence[BaseTool] | None = None,
                     llm: BaseChatModel | None = None,
                     callbacks: Sequence[BaseCallbackHandler] | None = None,
-                    max_iterations: int = DEFAULT_MAX_ITERATIONS) -> ChatResponse: ...
+                    max_iterations: int = DEFAULT_MAX_ITERATIONS,
+                    *, enable_tracing: bool | None = None) -> ChatResponse: ...
 ```
 
   委托 `AgentService` 执行单次无状态运行并返回 `ChatResponse`（含可用的结束原因/用量）；若运行停在等待审批，抛 `LLMApprovalRequiredError`。
@@ -248,7 +269,7 @@ class McpToolProvider:
 - `trace` 新增可选 `metadata` 关键字；观测记录安全元数据：操作类型、提供方/模型（可确定时）、状态（成功/失败/超时/取消/等待审批等）、错误类别与可重试标记（失败时）、`duration_ms`、可用时的 `usage`（input/output/total tokens）或计数字段、会话/工具标识（适用时）；工具失败记录 `retryable`，未知工具/策略/审批错误也产生 `tool_call` 失败 span，审批校验失败也产生 `agent.resume` span。
 - 内容策略：`LLM_TRACE_CONTENT` 默认 `false`，此时不记录消息正文、系统提示、工具参数值/完整结果或敏感输入；设为真时记录内容前须脱敏（任意非空已配置的 `LLM_API_KEY`、`LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY` 值，包含短值；`scheme://user:password@host` 连接串；敏感 mapping key；`api_key=...`/`token=...` 键值模式）。`AgentResponse` 的 `arguments_summary`/`result_summary` 与 `ApprovalRequest.arguments_summary` 同样在截断前脱敏。
 - 追踪 SDK 初始化/观测/回调/flush 异常被捕获并记录标准日志、降级为空操作或忽略，不改变主流程结果/错误语义；`check_tracing_auth` 失败抛 `LLMTracingError`（安全消息，保留原因链）。
-- 短生命周期进程继续由调用方在退出前调用 `flush_tracing()`；其失败降级记录日志。
+- 短生命周期进程继续由调用方在退出前调用 `flush_tracing()`，或通过 `AgentService`/`LLMClient` 上下文管理/`close()` 自动刷新；其失败降级记录日志。
 - 覆盖操作：`chat`/`achat`/`chat_structured`/`achat_structured`/流式对话、`agent.run`/`agent.arun`/`agent.resume`/`agent.aresume`/流式 Agent、`tool_call`、审批动作（批准/拒绝计数与状态）与 MCP 工具发现 `mcp.list_tools`；`chat_with_tools` 兼容入口保留 `chat_with_tools` span。
 
 ## 9. 兼容与演进约束
@@ -269,3 +290,39 @@ class McpToolProvider:
 - Skill 技能包、HTTP/SSE 传输层、自动重试/熔断/多模型回退、多模态、批处理、缓存、子 Agent 编排与自动历史摘要不在本次范围。
 - MCP 工具源（§7）当前仅支持客户端工具发现/调用（stdio/http/sse），依赖 beta 的 `langchain.mcp` 与可选 `fastmcp`；MCP prompts/resources、sampling/roots、服务端模式、长连接池、OAuth 流程、二进制内容透传（官方 `langchain.mcp` 不支持音频块）与进度通知/流式工具输出不在范围；适配器与同步工具在守护线程执行、超时后无法强制终止；非 `StructuredTool` 工具在发现阶段被拒绝；实际 MCP 依赖集成测试在未安装 `fastmcp`/`mcp` 或导入失败时跳过并说明原因。
 - `gemini` 不支持且不新增依赖；真实 Gemini 集成需先修订宪法依赖约束后单独立项。
+
+## 11. 验证与一致性契约（0.7.0 补充）
+
+### 11.1 通用检查执行框架（`verification.py`）
+
+```python
+CheckResult = AgentConformanceCheckResult
+VerificationReport = AgentConformanceReport
+ProgressCallback = Callable[[AgentConformanceCheckResult], None]
+CheckCallable = Callable[[], str | None]
+ChecksInput = Sequence[tuple[str, CheckCallable]] | Mapping[str, CheckCallable]
+
+def safe_error_message(exc: Exception, *, max_length: int = 400) -> str: ...
+def run_check_suite(checks: ChecksInput, *, progress: ProgressCallback | None = None) -> VerificationReport: ...
+class CheckSuite:
+    def __init__(self, checks: ChecksInput) -> None: ...
+    @property
+    def names(self) -> tuple[str, ...]: ...
+    def run(self, *, progress: ProgressCallback | None = None) -> VerificationReport: ...
+```
+
+- 构造校验：检查项必须是 `(name, callable)` 二元组或映射项；名称去首尾空白后非空且唯一；非可调用对象、裸字符串输入、畸形项统一抛 `LLMValidationError`。
+- 执行：逐项计时；检查异常被隔离为失败结果（`error_type` 为异常类型名；`LLMError` 额外携带 `error_category` 枚举与 `retryable`，非 `LLMError` 二者为 `None`）；检查返回 `str` 作为通过消息，返回 `None`/空串归一化为“通过”，其他返回值以 `LLMValidationError` 失败；返回值归一化位于单项异常隔离内。
+- 进度：`progress(result)` 在每项完成后回调；回调异常仅记录不含原始消息的警告日志，不中断后续检查。
+- `safe_error_message`：异常字符串化或脱敏失败回退为异常类型名，结果长度不超过 `max_length`（至少 4）。
+- 报告：`AgentConformanceReport` 提供 `passed`（非空且全部通过）、`failed_names`、`passed_count`、`failed_count`、`failures()`；空报告 `passed=False`。
+
+### 11.2 Agent 能力验证器（`agent_conformance.py`）
+
+- `AgentConformanceRunner(*, llm=None, settings=None, include=None, exclude=None, groups=None, progress=None)` 与 `run_agent_conformance(...)`；`run(progress=...)` 覆盖构造期进度回调。
+- 检查项共 21 项：`offline`（9 项：`llm_client_unsupported_provider`、`agent_tool_policy_narrowing`、`agent_tool_error_redaction`、`agent_tool_validation_failure`、`agent_tool_timeout_retryable`、`agent_max_iterations_limit`、`tracing_callbacks_and_span`、`tracing_redaction`、`config_and_secret_hygiene`）与 `live`（12 项：调用所选模型的其余检查）。
+- 筛选：`include`/`exclude` 仅接受已知检查项名称序列（未知/空白名称、裸字符串抛 `LLMValidationError`）；`exclude` 优先于 `include`；`groups` 仅接受 `"offline"`/`"live"`（未知分组、裸字符串抛 `LLMValidationError`）；条件交集过滤；过滤后为空返回空报告（`passed=False`）。
+- 模型解析失败不直接抛出，记录原始异常；依赖模型的检查重新抛出该异常以保留诊断字段，离线检查继续执行。
+- 配置卫生：校验 `maple-agent` 分发包版本可读取、有效配置字段与 `api_key` 的 `repr`/`str` 脱敏、必填配置缺失抛出带变量名的 `LLMConfigurationError`；存在任一 LLM 配置源（含 `.env` 加载后的全部 `ENV_LLM_*` 变量）但配置失败时检查失败；仅在无任何 LLM 配置来源时跳过生效配置校验并在消息中说明。
+- 追踪未启用（无凭据或显式关闭）时 `tracing_callbacks_and_span` 通过并在 `message` 标注“跳过/降级”，不引入独立 skipped 字段。
+- 探针工具以 `conformance_*` 命名并显式声明 `side_effect` 与 `required_scopes`；库模块不打印、不退出进程；`agent_conformance` 显式导出 `CheckResult`/`VerificationReport`/`CheckSuite`/`run_check_suite` 兼容别名。

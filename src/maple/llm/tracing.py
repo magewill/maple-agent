@@ -37,7 +37,7 @@ _TraceT = TypeVar("_TraceT")
 
 
 @contextmanager
-def tracing_override(enabled: bool | None) -> Iterator[None]:
+def tracing_override(enabled: bool | None) -> Generator[None, None, None]:
     """在当前上下文内临时覆盖追踪开关；退出或异常时自动恢复。"""
     token = _TRACING_OVERRIDE.set(enabled)
     try:

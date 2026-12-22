@@ -9,7 +9,7 @@ from langchain_core.tools import tool
 
 from maple.llm.agent import AgentService
 from maple.llm.contracts import ChatRequest
-from maple.llm.errors import LLMAgentLimitError
+from maple.llm.errors import LLMAgentLimitError, LLMValidationError
 from maple.llm.testing import (
     AlwaysToolCallChatModel,
     FailingToolError,
@@ -17,6 +17,8 @@ from maple.llm.testing import (
     SlowSyncTool,
     StructuredScriptedModel,
     make_ai_message,
+    make_tool_call_message,
+    make_tool_calls_message,
 )
 from maple.llm.tools.registry import declare_tool
 
@@ -167,3 +169,105 @@ def test_slow_sync_tool_and_failing_tool_error_helpers() -> None:
     assert SlowSyncTool.wait(0.0) == "waited"
     error = FailingToolError("boom")
     assert isinstance(error, RuntimeError)
+
+
+def test_make_tool_call_message_builds_single_tool_call() -> None:
+    message = make_tool_call_message(
+        "lookup",
+        {"key": "a"},
+        "c1",
+        content="calling",
+        usage=(2, 3),
+        model_name="model-x",
+    )
+    assert message.content == "calling"
+    assert message.tool_calls == [
+        {
+            "name": "lookup",
+            "args": {"key": "a"},
+            "id": "c1",
+            "type": "tool_call",
+        }
+    ]
+    assert message.usage_metadata == {
+        "input_tokens": 2,
+        "output_tokens": 3,
+        "total_tokens": 5,
+    }
+    assert message.response_metadata["finish_reason"] == "tool_calls"
+    assert message.response_metadata["model_name"] == "model-x"
+
+    default_id = make_tool_call_message("noop")
+    assert default_id.tool_calls[0]["id"] == "call_1"
+    assert default_id.tool_calls[0]["args"] == {}
+
+
+def test_make_tool_calls_message_supports_mappings_tuples_and_defaults() -> None:
+    message = make_tool_calls_message(
+        [
+            {"name": "lookup", "args": {"key": "a"}, "id": "c1"},
+            {"name": "mutate", "args": {"key": "b"}},
+            ("write", {"key": "c"}, "c3"),
+            ("extra", {"key": "d"}),
+        ],
+        content="multi",
+        usage=(1, 4),
+    )
+    assert message.content == "multi"
+    assert [call["name"] for call in message.tool_calls] == [
+        "lookup",
+        "mutate",
+        "write",
+        "extra",
+    ]
+    assert [call["id"] for call in message.tool_calls] == [
+        "c1",
+        "call_2",
+        "c3",
+        "call_4",
+    ]
+    assert message.tool_calls[1]["args"] == {"key": "b"}
+    assert message.tool_calls[2]["args"] == {"key": "c"}
+    assert message.usage_metadata is not None
+    assert message.usage_metadata["total_tokens"] == 5
+    assert message.response_metadata["finish_reason"] == "tool_calls"
+
+    with pytest.raises(LLMValidationError):
+        make_tool_calls_message([{"name": "", "args": {}}])
+    with pytest.raises(LLMValidationError):
+        make_tool_calls_message(["bad"])  # type: ignore[list-item]
+    with pytest.raises(LLMValidationError):
+        make_tool_calls_message([("only-name",)])  # type: ignore[list-item]
+
+
+def test_make_tool_call_constructors_validation_and_arg_forms() -> None:
+    from pydantic import BaseModel
+
+    class _Payload(BaseModel):
+        key: str
+
+    single = make_tool_call_message("lookup", _Payload(key="a"), "c1")
+    assert single.tool_calls[0]["args"] == {"key": "a"}
+    with pytest.raises(LLMValidationError):
+        make_tool_call_message(" ", {"key": "a"}, "c1")
+    with pytest.raises(LLMValidationError):
+        make_tool_call_message("lookup", {"key": "a"}, " ")
+    with pytest.raises(LLMValidationError):
+        make_tool_call_message("lookup", ["not", "a", "mapping"], "c1")  # type: ignore[arg-type]
+
+    multi = make_tool_calls_message(
+        [
+            {"name": "lookup", "args": _Payload(key="b"), "call_id": "c9"},
+            {"name": "mutate", "args": None, "id": None},
+            ("write", {"key": "c"}, ""),
+        ]
+    )
+    assert [call["id"] for call in multi.tool_calls] == ["c9", "call_2", "call_3"]
+    assert multi.tool_calls[0]["args"] == {"key": "b"}
+    assert multi.tool_calls[1]["args"] == {}
+    with pytest.raises(LLMValidationError):
+        make_tool_calls_message([{"name": "lookup", "args": ["bad"]}])
+    with pytest.raises(LLMValidationError):
+        make_tool_calls_message([{"name": "lookup", "args": {}, "id": 123}])
+    with pytest.raises(LLMValidationError):
+        make_tool_calls_message([])

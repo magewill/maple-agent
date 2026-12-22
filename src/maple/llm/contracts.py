@@ -431,6 +431,26 @@ class AgentConformanceCheckResult(BaseModel):
     name: str = Field(min_length=1, description="检查项名称")
     passed: bool = Field(description="是否通过")
     message: str = Field(min_length=1, description="通过说明或失败原因")
+    duration_ms: float | None = Field(
+        default=None, ge=0, description="执行耗时（毫秒）"
+    )
+    error_type: str | None = Field(default=None, description="失败异常类型名")
+    error_category: LLMErrorCategory | None = Field(
+        default=None, description="失败时的 LLM 错误类别"
+    )
+    retryable: bool | None = Field(default=None, description="失败是否可重试")
+
+    @model_validator(mode="after")
+    def _validate_diagnostics(self) -> AgentConformanceCheckResult:
+        if self.passed and (
+            self.error_type is not None
+            or self.error_category is not None
+            or self.retryable is not None
+        ):
+            raise ValueError("通过结果不能携带错误诊断字段")
+        if self.retryable is not None and self.error_category is None:
+            raise ValueError("retryable 必须与 error_category 同时提供")
+        return self
 
 
 class AgentConformanceReport(BaseModel):
@@ -446,13 +466,27 @@ class AgentConformanceReport(BaseModel):
 
     @property
     def passed(self) -> bool:
-        """是否全部检查通过。"""
+        """结果非空且全部通过时返回 True；空报告返回 False。"""
         return bool(self.results) and all(result.passed for result in self.results)
 
     @property
     def failed_names(self) -> list[str]:
         """未通过的检查项名称。"""
         return [result.name for result in self.results if not result.passed]
+
+    @property
+    def passed_count(self) -> int:
+        """通过检查项数量。"""
+        return sum(1 for result in self.results if result.passed)
+
+    @property
+    def failed_count(self) -> int:
+        """未通过检查项数量。"""
+        return sum(1 for result in self.results if not result.passed)
+
+    def failures(self) -> list[AgentConformanceCheckResult]:
+        """返回未通过检查项的完整结果，用于失败详情汇总。"""
+        return [result for result in self.results if not result.passed]
 
 
 class ProviderConformanceCheckResult(BaseModel):

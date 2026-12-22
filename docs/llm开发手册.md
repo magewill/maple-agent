@@ -2,7 +2,7 @@
 
 本手册说明 `src/maple/llm/` 能力包的公开用法、配置项、错误语义、能力边界、已知限制与离线验证方法。实现契约见 `specs/01-agent-llm-capabilities/contracts/llm-capability-contract.md`。
 
-包布局：`maple.llm` 的 `__init__.py` 只维护约 20 个主入口的精简 facade；契约、错误、配置、提供方、MCP 与具体工具从所属子模块导入（如 `maple.llm.contracts`、`maple.llm.errors`、`maple.llm.mcp`、`maple.llm.tools.registry`）。测试替身与通用验证器通过子模块 `maple.llm.testing`、`maple.llm.agent_conformance` 暴露，不增加 facade 项。新代码优先采用 OOP 设计（服务、适配器、注册表与存储以类封装并通过构造注入协作对象）；既有函数式公开契约保持不变。
+包布局：`maple.llm` 的 `__init__.py` 只维护约 20 个主入口的精简 facade；契约、错误、配置、提供方、MCP 与具体工具从所属子模块导入（如 `maple.llm.contracts`、`maple.llm.errors`、`maple.llm.mcp`、`maple.llm.tools.registry`）。测试替身、通用验证执行框架与验证器通过子模块 `maple.llm.testing`、`maple.llm.verification`、`maple.llm.agent_conformance` 暴露，不增加 facade 项。新代码优先采用 OOP 设计（服务、适配器、注册表与存储以类封装并通过构造注入协作对象）；既有函数式公开契约保持不变。
 
 ## 1. 能力总览
 
@@ -18,8 +18,8 @@
 | 提供方扩展 | `ProviderAdapter`、`ProviderRegistry`、`create_llm`、`get_provider_capabilities`、`run_provider_conformance` | 提供方注册、懒加载、能力声明与一致性检查 |
 | 会话存储 | `SessionStore`、`InMemorySessionStore`、`SessionState` | 可替换的会话状态边界与进程内参考实现 |
 | 可观测性 | `trace`、`build_callbacks`、`flush_tracing`、`check_tracing_auth`、`tracing_override`、`enable_tracing` | Langfuse v5 追踪抽象，无凭据自动降级；服务级/作用域级追踪开关与回调去重 |
-| 测试替身 | `maple.llm.testing`：`ScriptedChatModel`、`StructuredScriptedModel`、`AlwaysToolCallChatModel`、`make_ai_message`、`SlowSyncTool`、`FailingToolError` | 离线复用测试替身，覆盖工具调用、结构化输出、错误注入、流式与迭代上限 |
-| Agent 验证器 | `maple.llm.agent_conformance`：`AgentConformanceRunner`、`run_agent_conformance` | 框架通用能力自检并返回结构化报告；不打印、不退出进程 |
+| 测试替身 | `maple.llm.testing`：`ScriptedChatModel`、`StructuredScriptedModel`、`AlwaysToolCallChatModel`、`make_ai_message`、`make_tool_call_message`、`make_tool_calls_message`、`SlowSyncTool`、`FailingToolError` | 离线复用测试替身，覆盖工具调用消息、结构化输出、错误注入、流式与迭代上限 |
+| Agent 验证器与执行框架 | `maple.llm.agent_conformance`：`AgentConformanceRunner`、`run_agent_conformance`；`maple.llm.verification`：`CheckSuite`、`run_check_suite`、`CheckResult`、`VerificationReport` | 通用能力自检与业务检查执行骨架；支持筛选/分组、耗时与失败诊断、进度回调；仅返回报告，不打印、不退出进程 |
 
 ## 2. 配置项表
 
@@ -79,14 +79,19 @@ response = client.chat(request)            # 或 await client.achat(request)
 result = client.chat_structured(request, MyModel)
 events = list(client.stream_chat(request))
 async_events = [event async for event in client.astream_chat(request)]
+
+# 短生命周期进程可自动刷新追踪；也支持 async with 与显式 client.close()
+with LLMClient(llm=fake_model, enable_tracing=None) as client:
+    response = client.chat(request)
 ```
 
 - `LLMClient` 构造时可注入默认 `llm`、`callbacks`、`settings`、`registry`、`capabilities` 与 `enable_tracing`；方法级同名参数优先覆盖实例默认值，全部未提供时按环境配置与内置注册表解析模型。
-- `enable_tracing=False` 关闭该实例的 `chat`/`chat_structured` span 与自动附加的 Langfuse 回调，但保留业务自定义回调；`None`（默认）与 `True` 按环境变量决定是否启用追踪（`True` 不强制要求凭据存在）。
+- `enable_tracing=False` 关闭该实例所有模型调用/流式 span 与自动附加的 Langfuse 回调，但保留业务自定义回调；`None`（默认）与 `True` 按环境变量决定是否启用追踪（`True` 不强制要求凭据存在）。
 - 应用层只需传入业务自定义回调，不要手动将 `build_callbacks()` 传入 `LLMClient`/`AgentService`；框架会自动附加 Langfuse 回调，并在回调中已包含 Langfuse 处理器时去重。
 - 模块级 `chat`/`achat`/`chat_structured`/`achat_structured`/`stream_chat`/`astream_chat` 保留为委托默认 `LLMClient` 实例的兼容入口；签名、返回值、错误映射与追踪行为不变。
-- 其他 LLM OOP 服务：`maple.llm.config.LLMConfig`（`load_env`/`require_env`/`load_settings`/`get_model`/`get_base_url`/`get_api_key`）、`maple.llm.factory.ProviderFactory`（`create_builtin_provider_registry`/`create_llm`/`get_provider_capabilities`）、`maple.llm.tracing.TracingService`（`trace`/`build_callbacks`/`flush_tracing`/`trace_*_payload` 等）、`maple.llm.conformance.ProviderConformanceRunner`（`run`）、`maple.llm.agent_conformance.AgentConformanceRunner`（`run`）；对应模块级函数保留为兼容委托入口。
-- 离线测试可直接复用 `maple.llm.testing` 中的替身：`ScriptedChatModel`（脚本化响应/错误/流式）、`StructuredScriptedModel`（结构化输出）、`AlwaysToolCallChatModel`（固定返回工具调用，验证 `max_iterations` 与审批循环）与 `make_ai_message`。
+- 其他 LLM OOP 服务：`maple.llm.config.LLMConfig`（`load_env`/`require_env`/`load_settings`/`get_model`/`get_base_url`/`get_api_key`）、`maple.llm.factory.ProviderFactory`（`create_builtin_provider_registry`/`create_llm`/`get_provider_capabilities`）、`maple.llm.tracing.TracingService`（`trace`/`build_callbacks`/`flush_tracing`/`trace_*_payload` 等）、`maple.llm.conformance.ProviderConformanceRunner`（`run`）、`maple.llm.agent_conformance.AgentConformanceRunner`（`run`）、`maple.llm.verification.CheckSuite`（`run`）；对应模块级函数保留为兼容委托入口。
+- 离线测试可直接复用 `maple.llm.testing` 中的替身：`ScriptedChatModel`（脚本化响应/错误/流式）、`StructuredScriptedModel`（结构化输出）、`AlwaysToolCallChatModel`（固定返回工具调用，验证 `max_iterations` 与审批循环）、`make_ai_message`、`make_tool_call_message`（单个工具调用消息）与 `make_tool_calls_message`（多工具调用消息）。新构造器要求 `name` 非空、`call_id` 非空白，`args` 仅支持映射/`BaseModel`/`None`（归一化为 `{}`），非法参数或空调用列表抛 `LLMValidationError`；缺失或空白 `id`/`call_id` 自动回退为 `call_<序号>`。
+- `LLMClient` 与 `AgentService` 均支持 `with` / `async with` 上下文管理：退出时自动调用 `close()` → `flush_tracing()`（异步退出在工作线程执行刷新，不阻塞事件循环；已有业务异常时关闭失败只记录警告、不覆盖原异常）；也可显式调用 `close()`。`close()` 仅刷新全局追踪缓冲，不关闭底层模型/会话/传输资源；实例 `enable_tracing=False` 时跳过刷新。业务封装层无需重复实现关闭逻辑。
 
 ## 4. Agent 会话与审批
 
@@ -134,6 +139,10 @@ if result.status == "awaiting_approval":
     result = service.decide("user-1", result, approve=True)
     # result = service.decide("user-1", result, approve=False, reason="not allowed")
     # result = await service.adecide("user-1", result, approve=True)
+
+# 生命周期上下文：退出时自动 flush_tracing()；也支持 async with 与显式 close()
+with AgentService(system_prompt="你是严谨的助手", tools=[lookup_record]) as scoped:
+    result = scoped.run(ChatRequest(prompt="查询记录 R1"))
 ```
 
 - **标准装配**：`AgentService` 已直接支持 `tools`、`tool_policy`、`tool_timeout_seconds`、`settings`、`session_store`、`callbacks`、`max_iterations` 与 `enable_tracing`，业务侧直接组装即可，无需额外 Runtime 包装层。
@@ -324,7 +333,7 @@ from maple.llm.provider import ProviderAdapter
 
 ## 10. 兼容性与迁移
 
-- **0.7.0 新增能力（向后兼容 MINOR）**：新增 `maple.llm.testing` 测试替身子模块（`ScriptedChatModel`、`StructuredScriptedModel`、`AlwaysToolCallChatModel`、`make_ai_message`、`SlowSyncTool`、`FailingToolError`）；新增 `ApprovalDecision.for_pending` 与 `AgentService.decide/adecide`；新增 `tracing_override` 与 `LLMClient`/`AgentService`/`chat_with_tools` 的 `enable_tracing` 参数（`build_callbacks` 对已存在的 Langfuse 回调去重）；新增 `maple.llm.agent_conformance`（`AgentConformanceRunner`/`run_agent_conformance`）及报告契约；不新增运行时依赖，`maple.llm.__all__` 仍为 20 项，既有 `resume`/`aresume` 与调用签名不变。
+- **0.7.0 新增能力（向后兼容 MINOR）**：新增 `maple.llm.testing` 测试替身子模块（`ScriptedChatModel`、`StructuredScriptedModel`、`AlwaysToolCallChatModel`、`make_ai_message`、`make_tool_call_message`、`make_tool_calls_message`、`SlowSyncTool`、`FailingToolError`）；新增 `ApprovalDecision.for_pending` 与 `AgentService.decide/adecide`；新增 `tracing_override` 与 `LLMClient`/`AgentService`/`chat_with_tools` 的 `enable_tracing` 参数（`build_callbacks` 对已存在的 Langfuse 回调去重）；新增 `maple.llm.agent_conformance`（`AgentConformanceRunner`/`run_agent_conformance`）与 `maple.llm.verification`（`CheckSuite`/`run_check_suite`、`CheckResult`/`VerificationReport` 兼容别名、`safe_error_message`）及报告契约；报告新增 `duration_ms`、`error_type`、`error_category`（`LLMErrorCategory`）、`retryable`、`passed_count`、`failed_count`、`failures()`；验证器支持 `include`/`exclude`/`groups` 严格校验与配置卫生检查；`AgentService`/`LLMClient` 提供上下文管理与 `close()`（异步退出工作线程刷新、跳过 `enable_tracing=False`、关闭失败不覆盖原异常）。不新增运行时依赖，`maple.llm.__all__` 仍为 20 项，既有 `resume`/`aresume` 与调用签名不变。
 - **0.2.0 命名空间迁移（破坏性）**：顶层 `llm`/`rag` 迁入 `maple.llm`/`maple.rag`；`maple.llm.__all__` 精简为 20 个主入口，错误、契约、配置细节、提供方、MCP 与具体工具从各自子模块导入（迁移对照见 README）。既有函数式调用签名（`chat`、`chat_structured`、`chat_with_tools`、`load_settings` 等）保持不变，新增字段均有默认值。
 - `AgentService` 使用构造时的 `system_prompt`，`ChatRequest.system_prompt` 在 Agent 会话请求中非空时抛 `LLMValidationError`；传入既有 `ToolRegistry` 时不得同时指定 `tool_policy` 或 `tool_timeout_seconds`（应在注册表配置）。配置 `response_model` 时 `structured_output` 与 `content` 可并存（`content` 通常为空字符串）。无 `session_id` 的副作用工具调用抛 `LLMApprovalRequiredError`，需使用 `session_id` 进入中断-恢复流程。
 - 错误类型收敛（宪法 Known Deviation D-1）：原先捕获 `ValueError`/`RuntimeError` 的调用方需迁移为捕获 `LLMError` 对应子类（如 `LLMValidationError`、`LLMConfigurationError`、`LLMAgentLimitError`）；原有校验消息文本保持不变。
@@ -334,6 +343,7 @@ from maple.llm.provider import ProviderAdapter
 ## 11. 可观测性
 
 - 所有模型调用、结构化输出、流式、Agent 运行/恢复、工具执行与 MCP 工具发现均经 `src/maple/llm/tracing.py` 上报 span：`chat`、`chat_structured`、`agent.run`、`agent.resume`、`agent.stream`、`tool_call`、`mcp.list_tools`。
+- **服务生命周期与追踪刷新**：`AgentService` 与 `LLMClient` 支持 `with` / `async with` 上下文管理，正常退出或异常退出时自动调用 `close()` 刷新全局追踪缓冲（异步退出经工作线程执行）；`close()` 不关闭底层模型/会话/传输资源，实例 `enable_tracing=False` 时跳过刷新，已有业务异常时关闭失败仅记录警告而不覆盖原异常。业务封装层无需重复实现追踪刷新逻辑。
 - **细粒度追踪开关**：
   - `maple.llm.tracing.tracing_override(enabled)` 是同步/异步上下文管理器：`enabled=False` 时作用域内 `is_tracing_enabled()` 返回 `False`（不创建 span、不附加回调），`enabled=None` 恢复环境开关行为；退出或异常自动还原，异步任务间互不泄漏。
   - `LLMClient(..., enable_tracing=...)`、`AgentService(..., enable_tracing=...)` 与 `chat_with_tools(..., enable_tracing=...)`：`False` 在实例执行期间关闭内部 span 与 Langfuse 回调（工具仍正常执行，业务自定义回调保留）；`None`/`True` 按环境开关决定且不强制要求凭据存在。流式生成器逐迭代维护覆盖，暂停 `yield` 期间不向调用方上下文泄漏；同步工具工作线程继承覆盖上下文。
@@ -350,7 +360,9 @@ from maple.llm.provider import ProviderAdapter
 # 单元测试（离线，无需 .env/网络/真实服务）
 uv run pytest tests/test_llm_*.py -q
 uv run pytest tests/test_llm_testing.py -q              # 包内测试替身
+uv run pytest tests/test_llm_verification.py -q         # 通用检查执行框架
 uv run pytest tests/test_llm_agent_conformance.py -q    # 通用 Agent 能力验证器
+uv run pytest tests/test_llm_lifecycle.py -q            # 服务生命周期与追踪刷新
 uv run pytest tests/test_rag_*.py -q   # 既有 RAG 基线回归
 uv run pytest -q
 
@@ -374,14 +386,49 @@ uv run pyright
 from maple.llm import load_settings
 from maple.llm.agent_conformance import AgentConformanceRunner, run_agent_conformance
 
+# 完整自检；可按 include/exclude/groups（"offline"/"live"）筛选并传入进度回调
 report = run_agent_conformance(settings=load_settings())
-# 或 report = AgentConformanceRunner(llm=your_model).run()
+offline = run_agent_conformance(settings=load_settings(), groups=["offline"])
+selected = AgentConformanceRunner(
+    llm=your_model,
+    include=["llm_client_chat", "config_and_secret_hygiene"],
+    exclude=[],
+    progress=lambda result: None,   # 由下游自行渲染进度
+).run()
 if not report.passed:
-    failed = report.failed_names           # 由下游 CLI/应用自行格式化输出
-result_by_name = {item.name: item for item in report.results}
+    failed = report.failed_names
+    for failure in report.failures():
+        # failure.error_type / failure.error_category / failure.retryable / failure.duration_ms
+        ...
 ```
 
-- 检查项覆盖 LLMClient（基础/异步/流式对话、结构化输出、不受支持提供方快速失败）、Agent 工具（只读调用与记录、策略收窄、异常脱敏、参数校验失败、超时 `retryable`）、审批（统一拒绝/批准一次、流式审批中断与恢复）、流式/结构化、会话记忆与跨会话隔离、`max_iterations` 上限以及追踪（启用时回调与 span 创建、脱敏；未配置凭据时为降级空操作并标记跳过）。
-- 真实模型调用类检查需要可用网关；确定性检查（策略、脱敏、参数校验、超时、迭代上限）与追踪脱敏离线执行。下游 `wms` 等业务验证命令可保留业务断言并委托 `run_agent_conformance` 执行通用部分。
+- 检查项覆盖 LLMClient（基础/异步/流式对话、结构化输出、不受支持提供方快速失败）、Agent 工具（只读调用与记录、策略收窄、异常脱敏、参数校验失败、超时 `retryable`）、审批（统一拒绝/批准一次、流式审批中断与恢复）、流式/结构化、会话记忆与跨会话隔离、`max_iterations` 上限、追踪（启用时回调与 span 创建、脱敏；未启用时降级为空操作）以及配置与密钥卫生（`config_and_secret_hygiene`：分发版本可读、provider/model/base_url 有效、api_key 在 repr/str 中脱敏、必填配置缺失抛出 `LLMConfigurationError`）。
+- 检查项按 `offline`（9 项，确定性本地检查，无网关可运行）与 `live`（12 项，调用所选模型）分组；无网关 CI 可用 `groups=["offline"]` 或 `include`/`exclude` 只运行确定性检查。
+- **筛选规则**：`include`/`exclude` 仅接受已知检查项名称序列（拒绝裸字符串、空白名称与未知名称并抛 `LLMValidationError`）；`exclude` 优先于 `include`；`groups` 仅接受 `"offline"`/`"live"`（未知值抛 `LLMValidationError`），三个条件为交集过滤。`include=[]` 或 `groups=[]` 产生空报告：`passed=False`、`failed_names=[]`、`failures()=[]`。`run(progress=...)` 覆盖构造时传入的进度回调。
+- **配置卫生边界**：显式 `settings` 直接校验；否则尝试 `load_settings()`（会加载 `.env`）。只要存在任意 LLM 配置源（环境变量或 `.env`）但配置不完整/无效则检查失败；仅当确实没有任何 LLM 配置来源时跳过生效配置校验，并在通过消息中明确提示“跳过”。必填缺失仍要求抛出带变量名的类型化 `LLMConfigurationError`。
+- **追踪跳过语义**：追踪未启用（缺少凭据或显式关闭）时 `tracing_callbacks_and_span` 检查通过并在 `message` 中标注“跳过/降级”，不计入独立 skipped 字段；启用时校验回调与 span 创建。
+- **失败诊断**：成功检查的 `message` 为返回文本（`None`/空串归一化为“通过”）；失败检查的 `message` 经脱敏且总长度受限（默认不超过 400 字符），并补充 `duration_ms`（所有结果）、`error_type`、`error_category`（`LLMErrorCategory` 或 `None`）、`retryable`（`LLMError.retryable` 或 `None`）；报告提供 `passed_count`、`failed_count` 与 `failures()` 失败详情列表。
+- **模型解析失败**：`run_agent_conformance`/`run()` 不会因模型解析失败直接抛异常，而是让离线检查继续执行，live 检查以原始解析异常的类型/错误类别/可重试标记失败。
+- 真实模型调用类检查需要可用网关；确定性检查（策略、脱敏、参数校验、超时、迭代上限、配置卫生）与追踪脱敏离线执行。下游 `wms` 等业务验证命令可保留业务断言并委托 `run_agent_conformance` 执行通用部分。
+
+通用检查执行框架 `maple.llm.verification`（业务自定义断言可复用同一报告模型）：
+
+```python
+from maple.llm.verification import CheckSuite, run_check_suite
+
+report = run_check_suite(
+    [
+        ("wms_business_rule", lambda: "业务断言通过"),
+        ("wms_other_rule", check_other_rule),   # 可抛异常；自动隔离为失败结果
+    ],
+    progress=lambda result: None,               # 每项完成后回调，库模块不打印
+)
+report.passed, report.passed_count, report.failures()
+```
+
+- `CheckSuite` / `run_check_suite` 接收 `Sequence[tuple[name, callable]]` 或 `Mapping[name, callable]`，负责计时、单项异常隔离、结果收集与进度回调；构造时校验检查项形状/名称唯一/可调用性，非法输入统一抛 `LLMValidationError`。
+- 检查函数应返回 `str` 或 `None`（`None`/空串视为“通过”），其他返回值作为失败（`LLMValidationError`，不伪装为通过）；返回值的归一化也在单项异常隔离范围内。进度回调异常只记录警告日志（不含原始消息），不中断后续检查。
+- `safe_error_message` 对失败消息做脱敏与长度截断；异常字符串化或脱敏失败时回退为异常类型名。
+- `CheckResult` 与 `VerificationReport` 分别是现有 `AgentConformanceCheckResult` / `AgentConformanceReport` 的兼容别名，因此业务检查与 `run_agent_conformance` 共用同一套报告模型和失败诊断字段。
 
 完整验收步骤见 `specs/01-agent-llm-capabilities/quickstart.md`。

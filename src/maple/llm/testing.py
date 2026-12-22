@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from typing import Any, Literal, cast
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -10,7 +10,15 @@ from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from pydantic import BaseModel, ConfigDict, Field
 
+from .errors import LLMValidationError
+
 FinishReason = Literal["stop", "tool_calls", "length", "content_filter"]
+ToolCallArgs = Mapping[str, Any] | BaseModel | None
+ToolCallSpec = (
+    Mapping[str, Any]
+    | tuple[str, ToolCallArgs]
+    | tuple[str, ToolCallArgs, str | None]
+)
 
 
 def make_ai_message(
@@ -40,6 +48,121 @@ def make_ai_message(
         tool_calls=tool_calls or [],
         usage_metadata=usage_metadata,
         response_metadata=response_metadata,
+    )
+
+
+def _validate_non_empty_text(value: object, *, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise LLMValidationError(f"工具调用 {label} 不能为空白")
+    return value
+
+
+def _normalize_tool_args(args: object) -> dict[str, Any]:
+    if args is None:
+        return {}
+    if isinstance(args, BaseModel):
+        return args.model_dump()
+    if isinstance(args, Mapping):
+        return dict(args)
+    raise LLMValidationError("工具调用 args 必须为映射、BaseModel 或 None")
+
+
+def _resolve_call_id(raw_id: object, default_id: str) -> str:
+    if raw_id is None:
+        return default_id
+    if not isinstance(raw_id, str):
+        raise LLMValidationError("工具调用 id 必须为字符串")
+    return raw_id if raw_id.strip() else default_id
+
+
+def _extract_tool_call_spec(
+    item: object, default_id: str
+) -> tuple[object, object, str]:
+    if isinstance(item, Mapping):
+        return (
+            item.get("name"),
+            item.get("args", {}),
+            _resolve_call_id(item.get("id", item.get("call_id")), default_id),
+        )
+    if isinstance(item, (list, tuple)) and len(item) in (2, 3):
+        raw_id = item[2] if len(item) == 3 else None
+        return (
+            item[0],
+            item[1],
+            _resolve_call_id(raw_id, default_id),
+        )
+    raise LLMValidationError("不支持的工具调用项格式")
+
+
+def make_tool_call_message(
+    name: str,
+    args: ToolCallArgs = None,
+    call_id: str = "call_1",
+    *,
+    content: str = "",
+    usage: tuple[int, int] | None = None,
+    finish_reason: FinishReason | None = "tool_calls",
+    model_name: str | None = "fake-model",
+) -> AIMessage:
+    """构造包含单个工具调用的脚本化 AIMessage。
+
+    `name`/`call_id` 必须为非空白字符串；`args` 支持映射、Pydantic `BaseModel`
+    或 `None`（归一化为 `{}`），其他类型抛 `LLMValidationError`。
+    """
+    normalized_name = _validate_non_empty_text(name, label="name")
+    normalized_id = _validate_non_empty_text(call_id, label="call_id")
+    return make_ai_message(
+        content,
+        tool_calls=[
+            {
+                "name": normalized_name,
+                "args": _normalize_tool_args(args),
+                "id": normalized_id,
+            }
+        ],
+        usage=usage,
+        finish_reason=finish_reason,
+        model_name=model_name,
+    )
+
+
+def make_tool_calls_message(
+    calls: Sequence[ToolCallSpec],
+    content: str = "",
+    *,
+    usage: tuple[int, int] | None = None,
+    finish_reason: FinishReason | None = "tool_calls",
+    model_name: str | None = "fake-model",
+) -> AIMessage:
+    """构造包含多个工具调用的脚本化 AIMessage。
+
+    每个调用项支持映射（`name`/`args`/`id` 或 `call_id`）、
+    二元组 `(name, args)` 或三元组 `(name, args, call_id)`；
+    缺失或空白的 `id`/`call_id` 自动回退为 `call_<序号>`。
+    `name`、`id` 与 `args` 非法时抛 `LLMValidationError`。
+    """
+    if isinstance(calls, (str, bytes)) or not isinstance(calls, Sequence):
+        raise LLMValidationError("calls 必须是工具调用项序列")
+    if not calls:
+        raise LLMValidationError("calls 不能为空")
+    normalized: list[dict[str, Any]] = []
+    for index, item in enumerate(calls):
+        default_id = f"call_{index + 1}"
+        raw_name, raw_args, call_id = _extract_tool_call_spec(item, default_id)
+        name = _validate_non_empty_text(raw_name, label="name")
+        normalized.append(
+            {
+                "name": name,
+                "args": _normalize_tool_args(raw_args),
+                "id": call_id,
+            }
+        )
+    return make_ai_message(
+        content,
+        tool_calls=normalized,
+        usage=usage,
+        finish_reason=finish_reason,
+        model_name=model_name,
     )
 
 
@@ -289,6 +412,10 @@ __all__ = [
     "ScriptedChatModel",
     "SlowSyncTool",
     "StructuredScriptedModel",
+    "ToolCallArgs",
+    "ToolCallSpec",
     "cast_message",
     "make_ai_message",
+    "make_tool_call_message",
+    "make_tool_calls_message",
 ]

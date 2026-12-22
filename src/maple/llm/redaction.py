@@ -17,6 +17,9 @@ _SENSITIVE_KEY_PATTERN = re.compile(
 _SECRET_PATTERN = re.compile(
     r"""(?i)(["']?\b(?:api[_-]?key|token|secret|password|authorization|access[_-]?token)\b["']?\s*[:=]\s*["']?)[^\s,;"'&}]+"""
 )
+_AUTHORIZATION_PATTERN = re.compile(
+    r"""(?i)(["']?\bauthorization\b["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|token)\s+)?[^\s,;"'&}]+"""
+)
 _URL_CREDENTIALS_PATTERN = re.compile(
     r"(?i)([a-z][a-z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@"
 )
@@ -39,6 +42,10 @@ def redact_text(text: str) -> str:
         redacted = redacted.replace(secret, "[REDACTED]")
     redacted = _URL_CREDENTIALS_PATTERN.sub(
         lambda match: f"{match.group(1)}{match.group(2)}:[REDACTED]@",
+        redacted,
+    )
+    redacted = _AUTHORIZATION_PATTERN.sub(
+        lambda match: f"{match.group(1)}[REDACTED]",
         redacted,
     )
     return _SECRET_PATTERN.sub(

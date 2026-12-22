@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
+import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, get_args
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
@@ -14,7 +16,19 @@ from pydantic import BaseModel, Field, SecretStr
 from . import tracing as tracing_module
 from .agent import AgentService
 from .client import LLMClient
-from .config import LLMSettings, load_settings
+from .config import (
+    ENV_LLM_API_KEY,
+    ENV_LLM_BASE_URL,
+    ENV_LLM_HISTORY_MAX_MESSAGES,
+    ENV_LLM_MAX_ITERATIONS,
+    ENV_LLM_MODEL,
+    ENV_LLM_PROVIDER,
+    ENV_LLM_TIMEOUT_SECONDS,
+    ENV_LLM_TOOL_TIMEOUT_SECONDS,
+    LLMConfig,
+    LLMSettings,
+    load_settings,
+)
 from .contracts import (
     AgentCompletedEvent,
     AgentConformanceCheckResult,
@@ -29,19 +43,53 @@ from .contracts import (
 )
 from .errors import (
     LLMAgentLimitError,
+    LLMConfigurationError,
     LLMErrorCategory,
     LLMToolPermissionError,
     LLMUnsupportedProviderError,
+    LLMValidationError,
 )
 from .factory import create_builtin_provider_registry
 from .session import InMemorySessionStore
 from .testing import AlwaysToolCallChatModel
 from .tools.registry import ToolRegistry, declare_tool
+from .verification import (
+    CheckResult,
+    CheckSuite,
+    ProgressCallback,
+    VerificationReport,
+    run_check_suite,
+    safe_error_message,
+)
 
 _SYSTEM_PROMPT = "You are a conformance probe. Follow the instructions exactly."
 _SECRET_PROBE = "conformance-secret-internal-detail token=probe"
 _READ_SCOPE = "conformance:read"
 _WRITE_SCOPE = "conformance:write"
+CheckGroup = Literal["offline", "live"]
+_VALID_GROUPS: frozenset[CheckGroup] = frozenset(get_args(CheckGroup))
+_LLM_ENV_NAMES = (
+    ENV_LLM_PROVIDER,
+    ENV_LLM_MODEL,
+    ENV_LLM_BASE_URL,
+    ENV_LLM_API_KEY,
+    ENV_LLM_TIMEOUT_SECONDS,
+    ENV_LLM_MAX_ITERATIONS,
+    ENV_LLM_HISTORY_MAX_MESSAGES,
+    ENV_LLM_TOOL_TIMEOUT_SECONDS,
+)
+
+__all__ = [
+    "AgentConformanceCheckResult",
+    "AgentConformanceReport",
+    "AgentConformanceRunner",
+    "CheckResult",
+    "CheckSuite",
+    "ConformanceAnswer",
+    "VerificationReport",
+    "run_agent_conformance",
+    "run_check_suite",
+]
 
 
 class ConformanceAnswer(BaseModel):
@@ -56,6 +104,7 @@ class _RunContext:
     model: BaseChatModel | None
     capabilities: ProviderCapabilities | None
     resolution_error: str | None = None
+    resolution_exc: Exception | None = None
 
 
 class _ModelInputRecorder(BaseCallbackHandler):
@@ -132,33 +181,110 @@ def _make_slow_tool() -> BaseTool:
     )
 
 
+def _settings_exposes_secret(settings: Any, secret: str) -> bool:
+    if not secret:
+        return False
+    if secret in repr(settings.api_key) or secret in str(settings.api_key):
+        return True
+    rendered = f"{settings!r}\n{settings!s}"
+    return len(secret) >= 4 and secret in rendered
+
+
 def _messages_text(messages: list[Any]) -> str:
     return "\n".join(str(getattr(message, "content", message)) for message in messages)
 
 
 class AgentConformanceRunner:
-    """框架通用 Agent 能力验证器：执行检查并返回结构化报告。"""
+    """框架通用 Agent 能力验证器：执行所选检查并返回结构化报告。
+
+    支持通过 `include`/`exclude` 按检查名称筛选、通过 `groups` 选择
+    `offline`（本地确定性）/`live`（调用模型）分组；进度可通过构造参数或
+    `run(progress=...)` 传入，后者优先。库模块不打印、不退出进程。
+    """
 
     def __init__(
         self,
         *,
         llm: BaseChatModel | None = None,
         settings: LLMSettings | None = None,
+        include: Sequence[str] | None = None,
+        exclude: Sequence[str] | None = None,
+        groups: Sequence[CheckGroup] | None = None,
+        progress: ProgressCallback | None = None,
     ) -> None:
         self._llm = llm
         self._settings = settings
+        known_names = frozenset(
+            name
+            for name, _, _ in self._check_plan(
+                _RunContext(model=None, capabilities=None)
+            )
+        )
+        self._include = self._normalize_filter(include, "include", known_names)
+        self._exclude = self._normalize_filter(exclude, "exclude", known_names)
+        if groups is not None:
+            if isinstance(groups, (str, bytes)):
+                raise LLMValidationError(
+                    "groups 必须是检查分组序列，不能是字符串"
+                )
+            resolved_groups: set[CheckGroup] = set()
+            for group in groups:
+                if group not in _VALID_GROUPS:
+                    raise LLMValidationError(
+                        f"未知检查分组: {group}",
+                        context={"group": str(group)},
+                    )
+                resolved_groups.add(group)
+            self._groups: frozenset[CheckGroup] | None = frozenset(
+                resolved_groups
+            )
+        else:
+            self._groups = None
+        self._progress = progress
+
+    @staticmethod
+    def _normalize_filter(
+        value: Sequence[str] | None,
+        label: str,
+        known_names: frozenset[str],
+    ) -> frozenset[str] | None:
+        if value is None:
+            return None
+        if isinstance(value, (str, bytes)):
+            raise LLMValidationError(
+                f"{label} 必须是检查项名称序列，不能是字符串"
+            )
+        try:
+            items = list(value)
+        except TypeError as exc:
+            raise LLMValidationError(
+                f"{label} 必须是检查项名称序列"
+            ) from exc
+        normalized: set[str] = set()
+        for item in items:
+            if not isinstance(item, str) or not item.strip():
+                raise LLMValidationError(
+                    f"{label} 包含非法检查项名称",
+                    context={"filter": label},
+                )
+            normalized.add(item)
+        unknown = normalized - known_names
+        if unknown:
+            raise LLMValidationError(
+                f"{label} 包含未知检查项: {', '.join(sorted(unknown))}",
+                context={"filter": label},
+            )
+        return frozenset(normalized)
 
     @staticmethod
     def _safe_error(exc: Exception) -> str:
-        raw = str(exc).strip() or type(exc).__name__
-        redacted = str(tracing_module.redact_trace_value(raw))
-        if len(redacted) > 400:
-            redacted = redacted[:400] + "..."
-        return redacted or type(exc).__name__
+        return safe_error_message(exc)
 
     @staticmethod
     def _require_model(context: _RunContext) -> BaseChatModel:
         if context.model is None:
+            if context.resolution_exc is not None:
+                raise context.resolution_exc
             detail = context.resolution_error or "未提供可用模型"
             raise AssertionError(f"模型不可用: {detail}")
         return context.model
@@ -204,80 +330,141 @@ class AgentConformanceRunner:
 
     def _check_plan(
         self, context: _RunContext
-    ) -> list[tuple[str, Callable[[], str]]]:
+    ) -> list[tuple[str, CheckGroup, Callable[[], str]]]:
         return [
-            ("llm_client_chat", lambda: self._check_llm_chat(context)),
-            ("llm_client_async_chat", lambda: self._check_llm_async_chat(context)),
-            ("llm_client_stream_chat", lambda: self._check_llm_stream_chat(context)),
+            ("llm_client_chat", "live", lambda: self._check_llm_chat(context)),
+            (
+                "llm_client_async_chat",
+                "live",
+                lambda: self._check_llm_async_chat(context),
+            ),
+            (
+                "llm_client_stream_chat",
+                "live",
+                lambda: self._check_llm_stream_chat(context),
+            ),
             (
                 "llm_client_structured_output",
+                "live",
                 lambda: self._check_llm_structured_output(context),
             ),
             (
                 "llm_client_unsupported_provider",
+                "offline",
                 lambda: self._check_llm_unsupported_provider(context),
             ),
             (
                 "agent_tool_read_only_invocation",
+                "live",
                 lambda: self._check_agent_tool_invocation(context),
             ),
             (
                 "agent_tool_policy_narrowing",
+                "offline",
                 lambda: self._check_agent_tool_policy(context),
             ),
             (
                 "agent_tool_error_redaction",
+                "offline",
                 lambda: self._check_agent_tool_error_redaction(context),
             ),
             (
                 "agent_tool_validation_failure",
+                "offline",
                 lambda: self._check_agent_tool_validation_failure(context),
             ),
             (
                 "agent_tool_timeout_retryable",
+                "offline",
                 lambda: self._check_agent_tool_timeout(context),
             ),
             (
                 "agent_approval_reject",
+                "live",
                 lambda: self._check_agent_approval_reject(context),
             ),
             (
                 "agent_approval_approve_once",
+                "live",
                 lambda: self._check_agent_approval_approve_once(context),
             ),
             (
                 "agent_approval_stream_interrupt_resume",
+                "live",
                 lambda: self._check_agent_approval_stream(context),
             ),
-            ("agent_stream_events", lambda: self._check_agent_stream_events(context)),
+            (
+                "agent_stream_events",
+                "live",
+                lambda: self._check_agent_stream_events(context),
+            ),
             (
                 "agent_structured_output",
+                "live",
                 lambda: self._check_agent_structured_output(context),
             ),
-            ("agent_session_memory", lambda: self._check_agent_session_memory(context)),
+            (
+                "agent_session_memory",
+                "live",
+                lambda: self._check_agent_session_memory(context),
+            ),
             (
                 "agent_session_isolation",
+                "live",
                 lambda: self._check_agent_session_isolation(context),
             ),
             (
                 "agent_max_iterations_limit",
+                "offline",
                 lambda: self._check_agent_max_iterations(context),
             ),
             (
                 "tracing_callbacks_and_span",
+                "offline",
                 lambda: self._check_tracing_callbacks_and_span(context),
             ),
-            ("tracing_redaction", lambda: self._check_tracing_redaction(context)),
+            (
+                "tracing_redaction",
+                "offline",
+                lambda: self._check_tracing_redaction(context),
+            ),
+            (
+                "config_and_secret_hygiene",
+                "offline",
+                lambda: self._check_config_and_secret_hygiene(context),
+            ),
         ]
 
-    def run(self) -> AgentConformanceReport:
-        """执行全部通用一致性检查并返回报告；单项失败不影响后续检查。"""
+    def _filtered_plan(
+        self, context: _RunContext
+    ) -> list[tuple[str, Callable[[], str]]]:
+        selected: list[tuple[str, Callable[[], str]]] = []
+        for name, group, check in self._check_plan(context):
+            if self._include is not None and name not in self._include:
+                continue
+            if self._exclude is not None and name in self._exclude:
+                continue
+            if self._groups is not None and group not in self._groups:
+                continue
+            selected.append((name, check))
+        return selected
+
+    def run(
+        self, *, progress: ProgressCallback | None = None
+    ) -> AgentConformanceReport:
+        """执行所选通用一致性检查并返回报告；单项失败不影响后续检查。
+
+        `progress` 优先于构造时传入的进度回调；未选择的检查不会执行。模型解析
+        失败不会中断测试套件，而是由依赖模型的检查以原始异常类型/类别失败，
+        离线检查仍继续执行。
+        """
         fallback_model, fallback_provider = self._metadata()
         model_name = fallback_model
         provider = fallback_provider
         model: BaseChatModel | None = None
         capabilities: ProviderCapabilities | None = None
         resolution_error: str | None = None
+        resolution_exc: Exception | None = None
         try:
             resolved_model, capabilities, resolved_name, resolved_provider = (
                 self._resolve_model()
@@ -288,37 +475,23 @@ class AgentConformanceRunner:
             if resolved_provider is not None:
                 provider = resolved_provider
         except Exception as exc:  # noqa: BLE001 验证器统一收集失败结果
+            resolution_exc = exc
             resolution_error = self._safe_error(exc)
         context = _RunContext(
             model=model,
             capabilities=capabilities,
             resolution_error=resolution_error,
+            resolution_exc=resolution_exc,
         )
-        results: list[AgentConformanceCheckResult] = []
-        for name, check in self._check_plan(context):
-            try:
-                message = check()
-            except Exception as exc:  # noqa: BLE001 单项失败隔离到报告中
-                results.append(
-                    AgentConformanceCheckResult(
-                        name=name,
-                        passed=False,
-                        message=self._safe_error(exc),
-                    )
-                )
-            else:
-                normalized = message.strip() if message else ""
-                results.append(
-                    AgentConformanceCheckResult(
-                        name=name,
-                        passed=True,
-                        message=normalized or "通过",
-                    )
-                )
+        suite = CheckSuite(self._filtered_plan(context))
+        effective_progress = (
+            progress if progress is not None else self._progress
+        )
+        report = suite.run(progress=effective_progress)
         return AgentConformanceReport(
             model=model_name,
             provider=provider,
-            results=results,
+            results=report.results,
         )
 
     def _client(self, context: _RunContext) -> LLMClient:
@@ -762,7 +935,7 @@ class AgentConformanceRunner:
             ) as observation:
                 if observation is not None:
                     raise AssertionError("追踪未启用时 span 未降级为空操作")
-            return "跳过：未配置 Langfuse 凭据，追踪降级为空操作"
+            return "跳过：追踪未启用（未配置 Langfuse 凭据或显式关闭），已降级为空操作"
         callbacks = tracing_module.build_callbacks([])
         if not callbacks:
             raise AssertionError("追踪已启用但未创建 Langfuse 回调")
@@ -789,11 +962,97 @@ class AgentConformanceRunner:
             raise AssertionError("追踪脱敏未屏蔽敏感键")
         return "追踪载荷脱敏验证通过"
 
+    def _check_config_and_secret_hygiene(self, context: _RunContext) -> str:
+        _ = context
+        try:
+            version = importlib.metadata.version("maple-agent")
+        except importlib.metadata.PackageNotFoundError as exc:
+            raise AssertionError(
+                "maple-agent 分发包未安装，无法读取版本；请先安装项目或 wheel"
+            ) from exc
+        if not isinstance(version, str) or not version.strip():
+            raise AssertionError("maple-agent 分发包版本为空")
+
+        active_settings: LLMSettings | None = self._settings
+        if active_settings is None:
+            try:
+                active_settings = load_settings()
+            except LLMConfigurationError:
+                loaded_env = any(
+                    os.environ.get(name) for name in _LLM_ENV_NAMES
+                )
+                if loaded_env:
+                    raise
+                active_settings = None
+
+        probe_secret = "conformance-secret-api-key"
+        probe = LLMSettings(
+            provider="openai",
+            model="probe-model",
+            base_url="https://example.invalid/v1",
+            api_key=SecretStr(probe_secret),
+        )
+        if _settings_exposes_secret(probe, probe_secret):
+            raise AssertionError("LLMSettings repr/str 未脱敏 api_key")
+
+        if active_settings is not None:
+            for field_name, value in (
+                ("provider", active_settings.provider),
+                ("model", active_settings.model),
+                ("base_url", active_settings.base_url),
+            ):
+                if not isinstance(value, str) or not value.strip():
+                    raise AssertionError(f"配置字段 {field_name} 无效")
+            secret = active_settings.api_key.get_secret_value()
+            if not isinstance(secret, str) or not secret.strip():
+                raise AssertionError("配置字段 api_key 无效")
+            if _settings_exposes_secret(active_settings, secret):
+                raise AssertionError("生效配置 repr/str 未脱敏 api_key")
+
+        requested: list[str] = []
+
+        def _missing(name: str) -> str:
+            requested.append(name)
+            raise LLMConfigurationError(f"缺少环境变量 {name}")
+
+        try:
+            LLMConfig(env_loader=lambda: None, env_reader=_missing).load_settings()
+        except LLMConfigurationError as exc:
+            if "环境变量" not in str(exc):
+                raise AssertionError("必填配置缺失错误缺少变量名说明") from exc
+        else:
+            raise AssertionError("必填配置缺失时未抛出 LLMConfigurationError")
+        if not requested:
+            raise AssertionError("必填配置缺失检查未触发环境变量读取")
+
+        if active_settings is None:
+            return (
+                f"配置与密钥卫生验证通过（maple-agent {version}；"
+                "当前无任何 LLM 配置来源，已跳过生效配置校验）"
+            )
+        return f"配置与密钥卫生验证通过（maple-agent {version}）"
+
 
 def run_agent_conformance(
     *,
     llm: BaseChatModel | None = None,
     settings: LLMSettings | None = None,
+    include: Sequence[str] | None = None,
+    exclude: Sequence[str] | None = None,
+    groups: Sequence[CheckGroup] | None = None,
+    progress: ProgressCallback | None = None,
 ) -> AgentConformanceReport:
-    """兼容入口：委托 `AgentConformanceRunner.run`。"""
-    return AgentConformanceRunner(llm=llm, settings=settings).run()
+    """兼容入口：委托 `AgentConformanceRunner.run`。
+
+    `include`/`exclude` 只接受已知检查项名称；`groups` 支持 `"offline"` 与
+    `"live"`（交集过滤）；`progress` 在每项检查完成后收到 `CheckResult`。
+    参数非法抛 `LLMValidationError`；检查结果返回 `AgentConformanceReport`。
+    """
+    return AgentConformanceRunner(
+        llm=llm,
+        settings=settings,
+        include=include,
+        exclude=exclude,
+        groups=groups,
+        progress=progress,
+    ).run()

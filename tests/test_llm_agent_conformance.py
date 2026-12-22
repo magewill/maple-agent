@@ -15,7 +15,9 @@ from maple.llm.agent_conformance import (
 )
 from maple.llm.config import LLMSettings
 from maple.llm.contracts import ProviderCapabilities
+from maple.llm.errors import LLMValidationError
 from maple.llm.testing import StructuredScriptedModel, make_ai_message
+from maple.llm.verification import CheckResult
 
 
 def _tool_call(name: str, args: dict[str, Any], call_id: str) -> AIMessage:
@@ -140,6 +142,7 @@ def test_agent_conformance_full_suite_passes_offline(
         "agent_max_iterations_limit",
         "tracing_callbacks_and_span",
         "tracing_redaction",
+        "config_and_secret_hygiene",
     ]
     assert model.index == 17
     tracing_result = next(
@@ -180,11 +183,16 @@ def test_agent_conformance_isolates_single_check_failure_and_redacts_error() -> 
     assert runner.async_check_ran is True
     assert report.passed is False
     assert report.failed_names == ["llm_client_chat"]
-    assert len(report.results) == 20
+    assert len(report.results) == 21
     failed = next(result for result in report.results if result.name == "llm_client_chat")
     assert failed.passed is False
     assert "topsecret" not in failed.message
     assert "[REDACTED]" in failed.message
+    assert failed.error_type == "RuntimeError"
+    assert failed.duration_ms is not None and failed.duration_ms >= 0
+    assert report.passed_count == 20
+    assert report.failed_count == 1
+    assert [item.name for item in report.failures()] == ["llm_client_chat"]
     assert all(
         result.passed for result in report.results if result.name != "llm_client_chat"
     )
@@ -226,7 +234,11 @@ def test_agent_conformance_records_resolution_failure_and_runs_deterministic_che
     assert report.provider == "gemini"
     assert "llm_client_chat" in report.failed_names
     by_name = {result.name: result for result in report.results}
-    assert "模型不可用" in by_name["llm_client_chat"].message
+    failure = by_name["llm_client_chat"]
+    assert failure.error_type == "LLMUnsupportedProviderError"
+    assert failure.error_category == "unsupported_capability"
+    assert failure.retryable is False
+    assert "gemini" in failure.message
     for name in (
         "agent_tool_policy_narrowing",
         "agent_tool_error_redaction",
@@ -258,3 +270,212 @@ def test_agent_conformance_tracing_enabled_creates_callbacks_and_span(
         if result.name == "tracing_callbacks_and_span"
     )
     assert "跳过" not in tracing_result.message
+
+
+def test_agent_conformance_filters_include_exclude_and_groups() -> None:
+    offline_report = AgentConformanceRunner(groups=["offline"]).run()
+    assert offline_report.passed is True, offline_report.failed_names
+    offline_names = [result.name for result in offline_report.results]
+    assert len(offline_names) == 9
+    assert "llm_client_chat" not in offline_names
+    assert "config_and_secret_hygiene" in offline_names
+
+    live_report = AgentConformanceRunner(
+        llm=_full_pass_model(), groups=["live"]
+    ).run()
+    live_names = [result.name for result in live_report.results]
+    assert len(live_names) == 12
+    assert live_report.passed is True, live_report.failed_names
+    assert set(live_names).isdisjoint(offline_names)
+
+    include_model = StructuredScriptedModel(
+        responses=[make_ai_message("OK")],
+        stream_chunk_size=4,
+    )
+    include_report = run_agent_conformance(
+        llm=include_model,
+        include=["llm_client_chat", "tracing_redaction"],
+    )
+    assert [result.name for result in include_report.results] == [
+        "llm_client_chat",
+        "tracing_redaction",
+    ]
+    assert include_report.passed is True
+    assert include_model.index == 1
+
+    excluded_report = run_agent_conformance(
+        groups=["offline"],
+        exclude=["tracing_redaction", "agent_tool_policy_narrowing"],
+    )
+    excluded_names = [result.name for result in excluded_report.results]
+    assert excluded_names == [
+        "llm_client_unsupported_provider",
+        "agent_tool_error_redaction",
+        "agent_tool_validation_failure",
+        "agent_tool_timeout_retryable",
+        "agent_max_iterations_limit",
+        "tracing_callbacks_and_span",
+        "config_and_secret_hygiene",
+    ]
+    assert excluded_report.passed is True
+
+    conflict_report = run_agent_conformance(
+        include=["tracing_redaction", "llm_client_unsupported_provider"],
+        exclude=["tracing_redaction"],
+    )
+    assert [result.name for result in conflict_report.results] == [
+        "llm_client_unsupported_provider"
+    ]
+
+    for kwargs in ({"include": []}, {"groups": []}):
+        empty_report = run_agent_conformance(**kwargs)  # type: ignore[arg-type]
+        assert empty_report.results == []
+        assert empty_report.passed is False
+        assert empty_report.failed_names == []
+
+    with pytest.raises(LLMValidationError):
+        AgentConformanceRunner(include=["not_a_check"])
+    with pytest.raises(LLMValidationError):
+        AgentConformanceRunner(exclude=["not_a_check"])
+    with pytest.raises(LLMValidationError):
+        AgentConformanceRunner(include="llm_client_chat")  # type: ignore[arg-type]
+    with pytest.raises(LLMValidationError):
+        AgentConformanceRunner(groups=["unknown"])  # type: ignore[list-item]
+    with pytest.raises(LLMValidationError):
+        AgentConformanceRunner(groups="offline")  # type: ignore[arg-type]
+
+
+def test_agent_conformance_progress_callbacks_and_override() -> None:
+    first: list[str] = []
+    runner = AgentConformanceRunner(
+        llm=StructuredScriptedModel(responses=[make_ai_message("OK")]),
+        include=["llm_client_chat", "tracing_redaction"],
+        progress=lambda result: first.append(result.name),
+    )
+    report = runner.run()
+    assert report.passed is True
+    assert first == ["llm_client_chat", "tracing_redaction"]
+
+    override: list[CheckResult] = []
+    override_runner = AgentConformanceRunner(
+        llm=StructuredScriptedModel(responses=[make_ai_message("OK")]),
+        include=["llm_client_chat", "tracing_redaction"],
+        progress=lambda result: first.append("constructor"),
+    )
+    override_runner.run(progress=override.append)
+    assert [result.name for result in override] == [
+        "llm_client_chat",
+        "tracing_redaction",
+    ]
+    assert "constructor" not in first
+
+
+def test_agent_conformance_reports_structured_llm_error_diagnostics() -> None:
+    model = StructuredScriptedModel(
+        errors=[TimeoutError("gateway token=topsecret")],
+    )
+    report = run_agent_conformance(llm=model, include=["llm_client_chat"])
+    assert report.passed is False
+    assert len(report.results) == 1
+    failure = report.results[0]
+    assert failure.error_type == "LLMTimeoutError"
+    assert failure.error_category == "timeout"
+    assert failure.retryable is True
+    assert "topsecret" not in failure.message
+    assert failure.duration_ms is not None and failure.duration_ms >= 0
+    assert [item.name for item in report.failures()] == ["llm_client_chat"]
+    assert report.passed_count == 0
+    assert report.failed_count == 1
+
+
+def test_agent_conformance_config_and_secret_hygiene_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    valid_settings = LLMSettings(
+        provider="openai",
+        model="hygiene-model",
+        base_url="https://example.invalid/v1",
+        api_key=SecretStr("sk-hygiene-hidden"),
+    )
+    passed = run_agent_conformance(
+        settings=valid_settings,
+        include=["config_and_secret_hygiene"],
+    )
+    assert passed.passed is True, passed.failed_names
+    assert "maple-agent" in passed.results[0].message
+    assert "sk-hygiene-hidden" not in passed.results[0].message
+
+    no_config = run_agent_conformance(include=["config_and_secret_hygiene"])
+    assert no_config.passed is True, no_config.failed_names
+    assert "跳过" in no_config.results[0].message
+    assert "无任何 LLM 配置来源" in no_config.results[0].message
+
+    monkeypatch.setenv("LLM_MODEL", "only-model-is-set")
+    failed = run_agent_conformance(
+        include=["config_and_secret_hygiene"],
+    )
+    assert failed.passed is False
+    failure = failed.results[0]
+    assert failure.name == "config_and_secret_hygiene"
+    assert failure.error_type == "LLMConfigurationError"
+    assert failure.error_category == "configuration"
+    assert failure.retryable is False
+
+
+def test_agent_conformance_config_hygiene_rejects_partial_dotenv_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import maple.llm.config as config_module
+
+    def _partial_loader() -> None:
+        monkeypatch.setenv("LLM_MODEL", "from-dotenv-only")
+
+    monkeypatch.setattr(config_module, "load_env", _partial_loader)
+    report = run_agent_conformance(include=["config_and_secret_hygiene"])
+    assert report.passed is False
+    failure = report.results[0]
+    assert failure.error_type == "LLMConfigurationError"
+    assert failure.error_category == "configuration"
+
+
+def test_agent_conformance_config_hygiene_rejects_repr_secret_leak() -> None:
+    class _LeakySettings:
+        provider = "openai"
+        model = "leak-model"
+        base_url = "https://example.invalid/v1"
+        api_key = SecretStr("sk-leak-secret")
+
+        def __repr__(self) -> str:
+            return (
+                "LLMSettings(provider='openai', "
+                f"api_key='{self.api_key.get_secret_value()}')"
+            )
+
+        def __str__(self) -> str:
+            return repr(self)
+
+    report = run_agent_conformance(
+        settings=_LeakySettings(),  # type: ignore[arg-type]
+        include=["config_and_secret_hygiene"],
+    )
+    assert report.passed is False
+    failure = report.results[0]
+    assert failure.error_type == "AssertionError"
+    assert "未脱敏" in failure.message
+    assert "sk-leak-secret" not in failure.message
+
+
+def test_agent_conformance_config_hygiene_reports_missing_distribution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib.metadata
+
+    def _missing(name: str) -> str:
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", _missing)
+    report = run_agent_conformance(include=["config_and_secret_hygiene"])
+    assert report.passed is False
+    failure = report.results[0]
+    assert failure.error_type == "AssertionError"
+    assert "未安装" in failure.message
