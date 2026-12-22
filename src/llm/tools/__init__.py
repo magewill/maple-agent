@@ -13,7 +13,7 @@ from .order import (
     get_order,
     query_order,
 )
-from .registry import ToolRegistry
+from .registry import ToolDeclaration, ToolPolicy, ToolRegistry, declare_tool
 from .weather import WeatherInput, WeatherOutput, get_weather
 
 __all__ = [
@@ -24,7 +24,10 @@ __all__ = [
     "OrderInput",
     "OrderItem",
     "OrderOutput",
+    "ToolDeclaration",
+    "ToolPolicy",
     "ToolRegistry",
+    "declare_tool",
     "WeatherInput",
     "WeatherOutput",
     "create_after_sales_request",

@@ -5,6 +5,8 @@ from typing import Literal
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
+from .registry import declare_tool
+
 OrderStatus = Literal["待发货", "已发货", "已完成", "已取消"]
 
 
@@ -80,3 +82,6 @@ def get_order(order_id: str) -> OrderOutput:
 def query_order(order_id: str) -> OrderOutput:
     """根据订单编号查询订单状态、商品明细、金额和物流信息。"""
     return get_order(order_id)
+
+
+_ = declare_tool(query_order, side_effect=False)

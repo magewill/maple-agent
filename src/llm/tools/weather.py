@@ -3,6 +3,8 @@ from __future__ import annotations
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
+from .registry import declare_tool
+
 
 class WeatherInput(BaseModel):
     """天气查询工具输入。"""
@@ -21,3 +23,6 @@ class WeatherOutput(BaseModel):
 def get_weather(city: str) -> WeatherOutput:
     """获取指定城市的天气。"""
     return WeatherOutput(city=city, weather="晴天")
+
+
+_ = declare_tool(get_weather, side_effect=False)

@@ -6,6 +6,7 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from .order import get_order
+from .registry import declare_tool
 
 AfterSalesStatus = Literal["无售后申请", "处理中", "已完成"]
 
@@ -90,3 +91,7 @@ def create_after_sales_request(order_id: str, reason: str) -> AfterSalesTicketOu
         reason=reason,
         next_step="客服将在 24 小时内审核，请留意后续通知",
     )
+
+
+_ = declare_tool(query_after_sales, side_effect=False)
+_ = declare_tool(create_after_sales_request, side_effect=True)
