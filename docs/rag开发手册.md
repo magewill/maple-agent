@@ -4,6 +4,8 @@
 
 包布局：`maple.rag` 的 `__init__.py` 只维护 12 个主入口的精简 facade；错误、契约细节、一致性检查与具体后端实现从所属子模块导入（如 `maple.rag.errors`、`maple.rag.conformance`、`maple.rag.backends.memory`）。新代码优先采用 OOP 设计（服务、后端、注册表与存储以类封装并通过构造注入协作对象）；既有函数式公开契约保持不变。
 
+OOP 服务：`maple.rag.config.RagConfig`、`maple.rag.factory.RagFactory`、`maple.rag.negotiation.CapabilityNegotiator`、`maple.rag.fusion.ReciprocalRankFusion`、`maple.rag.conformance.RagConformanceRunner`；对应模块级 `load_*`/`create_*`/`resolve_*`/`ensure_*`/`reciprocal_rank_fusion`/`run_conformance` 函数保留为兼容委托入口。
+
 ## 1. 能力总览
 
 - 统一存储无关的检索契约：集合生命周期、文档分块幂等写入、按 ID/过滤删除、向量/关键词/混合检索、元数据过滤与能力协商。

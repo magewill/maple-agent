@@ -8,13 +8,13 @@ import pytest
 import maple
 import maple.llm
 import maple.rag
-from maple.llm import config as llm_config
-from maple.rag import config as rag_config
+from maple.llm.config import LLMConfig
+from maple.rag.config import RagConfig
 
-# conftest 的 autouse fixture 将各配置模块的 load_env 替换为空操作；
+# conftest 的 autouse fixture 将配置类的 load_env 替换为空操作；
 # 在测试收集阶段保留真实实现，用于验证 .env 路径解析行为。
-_REAL_LLM_LOAD_ENV = llm_config.load_env
-_REAL_RAG_LOAD_ENV = rag_config.load_env
+_REAL_LLM_LOAD_ENV = LLMConfig.load_env
+_REAL_RAG_LOAD_ENV = RagConfig.load_env
 
 
 def _write_text(path: Path, content: str) -> None:
@@ -35,12 +35,11 @@ def test_llm_load_env_prefers_repository_root_when_pyproject_present(
         "MAPLE_TEST_ENV_MARKER=from_cwd\nMAPLE_TEST_ENV_CWD_ONLY=1\n",
     )
     monkeypatch.chdir(consumer_dir)
-    monkeypatch.setattr(llm_config, "PROJECT_ROOT", repo_root)
-    monkeypatch.setattr(llm_config, "load_env", _REAL_LLM_LOAD_ENV)
+    monkeypatch.setattr(LLMConfig, "load_env", _REAL_LLM_LOAD_ENV)
     monkeypatch.delenv("MAPLE_TEST_ENV_MARKER", raising=False)
     monkeypatch.delenv("MAPLE_TEST_ENV_CWD_ONLY", raising=False)
     try:
-        llm_config.load_env()
+        LLMConfig(project_root=repo_root).load_env()
         assert os.environ.get("MAPLE_TEST_ENV_MARKER") == "from_repo"
         assert "MAPLE_TEST_ENV_CWD_ONLY" not in os.environ
     finally:
@@ -58,11 +57,10 @@ def test_llm_load_env_walks_up_from_cwd_for_wheel_layout(
     nested_dir.mkdir(parents=True)
     _write_text(consumer_dir / ".env", "MAPLE_TEST_ENV_MARKER=from_consumer\n")
     monkeypatch.chdir(nested_dir)
-    monkeypatch.setattr(llm_config, "PROJECT_ROOT", install_parent)
-    monkeypatch.setattr(llm_config, "load_env", _REAL_LLM_LOAD_ENV)
+    monkeypatch.setattr(LLMConfig, "load_env", _REAL_LLM_LOAD_ENV)
     monkeypatch.delenv("MAPLE_TEST_ENV_MARKER", raising=False)
     try:
-        llm_config.load_env()
+        LLMConfig(project_root=install_parent).load_env()
         assert os.environ.get("MAPLE_TEST_ENV_MARKER") == "from_consumer"
     finally:
         os.environ.pop("MAPLE_TEST_ENV_MARKER", None)
@@ -82,12 +80,11 @@ def test_rag_load_env_prefers_repository_root_when_pyproject_present(
         "MAPLE_TEST_RAG_ENV_MARKER=from_cwd\nMAPLE_TEST_RAG_ENV_CWD_ONLY=1\n",
     )
     monkeypatch.chdir(consumer_dir)
-    monkeypatch.setattr(rag_config, "PROJECT_ROOT", repo_root)
-    monkeypatch.setattr(rag_config, "load_env", _REAL_RAG_LOAD_ENV)
+    monkeypatch.setattr(RagConfig, "load_env", _REAL_RAG_LOAD_ENV)
     monkeypatch.delenv("MAPLE_TEST_RAG_ENV_MARKER", raising=False)
     monkeypatch.delenv("MAPLE_TEST_RAG_ENV_CWD_ONLY", raising=False)
     try:
-        rag_config.load_env()
+        RagConfig(project_root=repo_root).load_env()
         assert os.environ.get("MAPLE_TEST_RAG_ENV_MARKER") == "from_repo"
         assert "MAPLE_TEST_RAG_ENV_CWD_ONLY" not in os.environ
     finally:
@@ -105,11 +102,10 @@ def test_rag_load_env_walks_up_from_cwd_for_wheel_layout(
     nested_dir.mkdir(parents=True)
     _write_text(consumer_dir / ".env", "MAPLE_TEST_RAG_ENV_MARKER=from_consumer\n")
     monkeypatch.chdir(nested_dir)
-    monkeypatch.setattr(rag_config, "PROJECT_ROOT", install_parent)
-    monkeypatch.setattr(rag_config, "load_env", _REAL_RAG_LOAD_ENV)
+    monkeypatch.setattr(RagConfig, "load_env", _REAL_RAG_LOAD_ENV)
     monkeypatch.delenv("MAPLE_TEST_RAG_ENV_MARKER", raising=False)
     try:
-        rag_config.load_env()
+        RagConfig(project_root=install_parent).load_env()
         assert os.environ.get("MAPLE_TEST_RAG_ENV_MARKER") == "from_consumer"
     finally:
         os.environ.pop("MAPLE_TEST_RAG_ENV_MARKER", None)

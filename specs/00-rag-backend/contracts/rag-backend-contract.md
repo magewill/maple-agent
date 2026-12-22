@@ -28,6 +28,7 @@
 - 查询、过滤、检索结果不构成指令执行；检索到的 `content` MUST 作为不可信数据返回并保留来源元数据。
 - 空集合或过滤无命中的合法检索 MUST 返回 `RetrievalResult(items=[])`（非错误）；连接失败、超时、校验失败、能力不支持、集合不存在 MUST 抛类型化错误。
 - 所有操作 MUST 通过 `maple.llm.tracing.trace` 记录安全元数据（操作名 `rag.<operation>`），未配置 Langfuse 时为空操作；输入输出不得包含文档内容、查询原文、向量、密钥或完整连接串。
+- RAG 相关职责提供 OOP 服务类：`RagConfig`（配置加载）、`RagFactory`（后端注册表/构造）、`CapabilityNegotiator`（能力协商）、`ReciprocalRankFusion`（结果融合）、`RagConformanceRunner`（契约一致性检查）；模块级函数保留为兼容委托入口。
 
 ## 2. 后端适配器协议（`RagBackend`）
 

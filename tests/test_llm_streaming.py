@@ -499,3 +499,37 @@ def test_agent_stream_multiple_tools_paired_by_call_id() -> None:
     assert all(result.status == "success" for result in results)
     assert isinstance(events[-1], AgentCompletedEvent)
     assert events[-1].response.content == "done both"
+
+def test_astream_chat_wrapper_propagates_aclose_to_inner_generator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from maple.llm import client as client_module
+
+    closed = {"value": False}
+
+    async def _inner(
+        request: ChatRequest,
+        llm: Any = None,
+        callbacks: Any = None,
+        *,
+        settings: Any = None,
+        registry: Any = None,
+        capabilities: Any = None,
+    ) -> Any:
+        _ = (request, llm, callbacks, settings, registry, capabilities)
+        try:
+            yield TextDeltaEvent(text="first")
+            yield TextDeltaEvent(text="second")
+        finally:
+            closed["value"] = True
+
+    monkeypatch.setattr(client_module._DEFAULT_CLIENT, "astream_chat", _inner)
+
+    async def _scenario() -> None:
+        stream: Any = client_module.astream_chat(ChatRequest(prompt="hi"))
+        first = await stream.__anext__()
+        assert isinstance(first, TextDeltaEvent)
+        await stream.aclose()
+
+    asyncio.run(_scenario())
+    assert closed["value"] is True

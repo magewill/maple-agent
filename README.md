@@ -6,7 +6,7 @@
 
 | 能力 | 入口 | 说明 |
 | --- | --- | --- |
-| 模型对话与结构化输出 | `maple.llm.chat` / `achat` / `chat_structured` / `achat_structured` | 系统提示、历史、用量/结束原因、类型化错误与提供方能力校验 |
+| 模型对话与结构化输出 | `maple.llm.client.LLMClient`（`chat`/`achat`/`chat_structured`/`achat_structured`）；兼容入口 `maple.llm.chat` 等 | 系统提示、历史、用量/结束原因、类型化错误与提供方能力校验 |
 | 流式输出 | `maple.llm.stream_chat` / `astream_chat` | 增量文本与完成事件；不支持流式提供方提前拒绝 |
 | Agent 编排 | `maple.llm.AgentService` | 基于 `create_agent`；多轮会话、结构化输出、工具记录、迭代上限、副作用工具审批中断-恢复、流式/异步 |
 | 工具安全边界 | `maple.llm.ToolRegistry` / `declare_tool` / `ToolPolicy` | 声明式副作用保护、策略与范围、超时、错误脱敏、结构化结果与追踪 |
@@ -30,7 +30,7 @@
 
 ```sh
 uv build --wheel                                      # 产物位于 dist/
-uv pip install dist/maple_agent-0.4.0-py3-none-any.whl  # 在目标环境安装
+uv pip install dist/maple_agent-0.6.1-py3-none-any.whl  # 在目标环境安装
 ```
 
 ```python
@@ -39,6 +39,8 @@ from maple.rag import RagService
 ```
 
 - **包布局与 facade**：`maple.llm.__init__`（20 个主入口）与 `maple.rag.__init__`（12 个主入口）只做精简 facade；契约、错误、配置辅助函数、提供方、MCP 与具体工具/后端实现从所属子模块导入（例如 `from maple.llm.contracts import ChatRequest`、`from maple.llm.errors import LLMError`、`from maple.rag.errors import RagError`、`from maple.rag.backends.memory import MemoryRagBackend`）。
+- **OOP 调用服务**：`from maple.llm.client import LLMClient`；构造时注入默认 `llm`/`callbacks`/`settings`/`registry`/`capabilities`，调用 `chat`/`achat`/`chat_structured`/`achat_structured`/`stream_chat`/`astream_chat` 方法，单次参数覆盖实例默认值；模块级同名函数保留为兼容委托入口。
+- **其他 OOP 服务**：`maple.llm.config.LLMConfig`、`maple.llm.factory.ProviderFactory`、`maple.llm.tracing.TracingService`、`maple.llm.conformance.ProviderConformanceRunner`、`maple.rag.config.RagConfig`、`maple.rag.factory.RagFactory`、`maple.rag.negotiation.CapabilityNegotiator`、`maple.rag.fusion.ReciprocalRankFusion`、`maple.rag.conformance.RagConformanceRunner`；对应模块级 `load_*`/`create_*`/`trace`/`run_*`/`resolve_*` 函数保留为兼容委托入口。
 - **OOP 优先**：新代码优先使用类封装服务、适配器、注册表与存储并通过构造注入协作对象；既有函数式公开入口（`chat`、`load_settings` 等）保持不变。
 - **无业务内置**：框架不提供演示业务工具、示例提示词或控制台命令；业务项目自行定义 LangChain 工具并通过 `declare_tool`/`AgentService`/`ToolRegistry` 注入。
 - 可选 MCP 依赖通过 `mcp` extra 提供：`uv sync --extra mcp`（源码工作流）；下游安装 `maple-agent[mcp]` 时包含 `langchain[mcp]`。
@@ -72,6 +74,15 @@ from maple.rag import RagService
 - 分发名 `maple` 更名为 `maple-agent`，避免与已有 PyPI 包名冲突；wheel 文件名变为 `maple_agent-0.4.0-py3-none-any.whl`。
 - 导入命名空间保持 `maple` 不变（`from maple.llm import ...`、`from maple.rag import ...` 无需修改）。
 - 依赖声明同步改为 `maple-agent` / `maple-agent[mcp]`；需先卸载旧分布 `pip uninstall maple` 再安装 `maple-agent`（或使用构建出的 wheel）。
+
+### 从 0.4.x 迁移到 0.5.0
+
+- 新增 OOP 服务类 `maple.llm.client.LLMClient`，封装模型解析、错误映射、结构化输出与追踪；模块级 `chat`/`achat`/`chat_structured`/`achat_structured`/`stream_chat`/`astream_chat` 保留为兼容委托入口，签名与行为不变，无需迁移代码。
+
+### 从 0.5.x 迁移到 0.6.0
+
+- 将配置、工厂、追踪、一致性检查、能力协商与检索融合重构为 OOP 服务类：`LLMConfig`、`ProviderFactory`、`TracingService`、`ProviderConformanceRunner`、`RagConfig`、`RagFactory`、`CapabilityNegotiator`、`ReciprocalRankFusion`、`RagConformanceRunner`。
+- 既有模块级函数保留为兼容委托入口，签名与行为不变，无需迁移调用代码。
 
 ## 文档
 

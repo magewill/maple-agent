@@ -83,7 +83,11 @@ def test_fusion_applies_min_score_and_top_k() -> None:
 
 
 def test_fusion_rejects_invalid_parameters() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="top_k 必须大于等于 1"):
         reciprocal_rank_fusion([], [], top_k=0)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="k 必须大于等于 1"):
         reciprocal_rank_fusion([], [], top_k=1, k=0)
+    with pytest.raises(ValueError, match="top_k 必须大于等于 1"):
+        reciprocal_rank_fusion([], [], top_k=0, k=0)
+    with pytest.raises(ValueError, match="top_k 必须大于等于 1"):
+        reciprocal_rank_fusion([], [], top_k=0, k=-1)

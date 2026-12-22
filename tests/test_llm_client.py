@@ -6,12 +6,14 @@ import pytest
 from langchain_core.exceptions import OutputParserException
 from pydantic import BaseModel, Field, SecretStr
 
-from maple.llm.client import achat, achat_structured, chat, chat_structured
+from maple.llm.client import LLMClient, achat, achat_structured, chat, chat_structured
 from maple.llm.config import LLMSettings
 from maple.llm.contracts import (
+    ChatCompletedEvent,
     ChatMessage,
     ChatRequest,
     ChatResponse,
+    ChatStreamEvent,
     ProviderCapabilities,
 )
 from maple.llm.errors import (
@@ -403,3 +405,112 @@ def test_achat_resolves_model_off_event_loop_thread() -> None:
     loop_thread, response = asyncio.run(_scenario())
     assert response.content == "offloop"
     assert recorded and recorded[0] != loop_thread
+
+
+def test_llm_client_binds_constructor_defaults_and_allows_call_override() -> None:
+    default_model = ScriptedChatModel(
+        responses=[make_ai_message("from-default")]
+    )
+    override_model = ScriptedChatModel(
+        responses=[make_ai_message("from-override")]
+    )
+    client = LLMClient(llm=default_model)
+
+    first = client.chat(ChatRequest(prompt="hi"))
+    second = client.chat(ChatRequest(prompt="hi"), llm=override_model)
+
+    assert first.content == "from-default"
+    assert second.content == "from-override"
+    assert default_model.recorded_inputs and override_model.recorded_inputs
+
+
+def test_llm_client_structured_async_and_stream_methods() -> None:
+    expected = _Person(name="Client", age=7)
+    client = LLMClient(
+        llm=StructuredScriptedModel(structured_response=expected)
+    )
+    assert client.chat_structured(ChatRequest(prompt="person"), _Person) == expected
+
+    async def _run_async() -> tuple[ChatResponse, _Person]:
+        async_client = LLMClient(
+            llm=ScriptedChatModel(responses=[make_ai_message("async-client")])
+        )
+        async_structured = LLMClient(
+            llm=StructuredScriptedModel(structured_response=expected)
+        )
+        response = await async_client.achat(ChatRequest(prompt="hi"))
+        structured = await async_structured.achat_structured(
+            ChatRequest(prompt="person"), _Person
+        )
+        return response, structured
+
+    async_response, async_structured = asyncio.run(_run_async())
+    assert async_response.content == "async-client"
+    assert async_structured == expected
+
+    stream_client = LLMClient(
+        llm=ScriptedChatModel(
+            responses=[make_ai_message("stream-client")], stream_chunk_size=3
+        )
+    )
+    events = list(stream_client.stream_chat(ChatRequest(prompt="hi")))
+    assert isinstance(events[-1], ChatCompletedEvent)
+    assert events[-1].response.content == "stream-client"
+
+    async def _collect_async_stream() -> list[ChatStreamEvent]:
+        async_client = LLMClient(
+            llm=ScriptedChatModel(
+                responses=[make_ai_message("async-stream-client")],
+                stream_chunk_size=3,
+            )
+        )
+        return [
+            event async for event in async_client.astream_chat(ChatRequest(prompt="hi"))
+        ]
+
+    async_events = asyncio.run(_collect_async_stream())
+    assert isinstance(async_events[-1], ChatCompletedEvent)
+    assert async_events[-1].response.content == "async-stream-client"
+
+
+def test_llm_client_constructor_settings_are_used_for_model_resolution() -> None:
+    client = LLMClient(settings=_settings("gemini"))
+    with pytest.raises(LLMUnsupportedProviderError) as excinfo:
+        client.chat(ChatRequest(prompt="hi"))
+    assert "langchain-gemini" in str(excinfo.value)
+
+def test_llm_client_call_llm_override_does_not_inherit_instance_capabilities() -> None:
+    caps = ProviderCapabilities(
+        provider_id="provider-a",
+        supported=True,
+        supports_tool_calling=True,
+        supports_structured_output=True,
+        supports_streaming=False,
+        supports_timeout=True,
+    )
+    default_model = ScriptedChatModel(responses=[make_ai_message("default")])
+    override_model = ScriptedChatModel(
+        responses=[make_ai_message("override")]
+    )
+    client = LLMClient(llm=default_model, capabilities=caps)
+
+    response = client.chat(ChatRequest(prompt="hi"), llm=override_model)
+    assert response.content == "override"
+    assert response.provider is None
+    assert response.model == "fake-model"
+
+    streaming_model = ScriptedChatModel(
+        responses=[make_ai_message("stream override")], stream_chunk_size=3
+    )
+    events = list(
+        client.stream_chat(ChatRequest(prompt="hi"), llm=streaming_model)
+    )
+    assert isinstance(events[-1], ChatCompletedEvent)
+    assert events[-1].response.content == "stream override"
+
+    explicit = client.chat(
+        ChatRequest(prompt="hi"),
+        llm=ScriptedChatModel(responses=[make_ai_message("with caps")]),
+        capabilities=caps,
+    )
+    assert explicit.provider == "provider-a"

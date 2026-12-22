@@ -1,6 +1,6 @@
 [project]
 name = "maple-agent"
-version = "0.4.0"
+version = "0.6.1"
 description = "Maple Agent Framework — 基于 LangChain v1 + LangGraph + Langfuse 的可复用 Agent 与 RAG 能力基座框架"
 readme = "README.md"
 authors = [

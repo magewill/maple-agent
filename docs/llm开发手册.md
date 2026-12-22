@@ -8,7 +8,7 @@
 
 | 能力 | 公开入口 | 说明 |
 | --- | --- | --- |
-| 对话 | `chat` / `achat` | 同步/异步单次对话，支持系统提示、历史与用量/结束原因元数据 |
+| 对话 | `LLMClient`（`maple.llm.client`）/ `chat` / `achat` | OOP 服务类方法（推荐）与兼容函数入口；支持系统提示、历史与用量/结束原因元数据 |
 | 流式对话 | `stream_chat` / `astream_chat` | 交付 `TextDeltaEvent` 与 `ChatCompletedEvent` |
 | 结构化输出 | `chat_structured` / `achat_structured` | 按调用方 Pydantic 模式校验并返回强类型对象 |
 | Agent 编排 | `AgentService.run` / `arun` / `resume` / `aresume` / `stream` / `astream` | 基于 `langchain.agents.create_agent`；多轮会话、结构化输出、工具记录、迭代上限、审批中断-恢复、流式事件 |
@@ -66,6 +66,22 @@ for event in astream_chat(request):
 - 结构化输出示例：`result = chat_structured(request, MyModel)`；返回 `MyModel` 实例。模型输出不符合模式或无法解析时抛 `LLMStructuredOutputError`（默认 `retryable=True`）。
 - 提供方未声明支持结构化输出或流式时，在调用前抛 `LLMUnsupportedCapabilityError`，不会产生部分输出。
 - 注入 `llm=` 假模型可直接用于测试；也可通过 `settings=` 与 `registry=` 按配置解析模型及能力声明。
+
+推荐使用 OOP 服务类 `LLMClient`（`maple.llm.client`）：
+
+```python
+from maple.llm.client import LLMClient
+
+client = LLMClient(llm=fake_model, callbacks=[])
+response = client.chat(request)            # 或 await client.achat(request)
+result = client.chat_structured(request, MyModel)
+events = list(client.stream_chat(request))
+async_events = [event async for event in client.astream_chat(request)]
+```
+
+- `LLMClient` 构造时可注入默认 `llm`、`callbacks`、`settings`、`registry` 与 `capabilities`；方法级同名参数优先覆盖实例默认值，全部未提供时按环境配置与内置注册表解析模型。
+- 模块级 `chat`/`achat`/`chat_structured`/`achat_structured`/`stream_chat`/`astream_chat` 保留为委托默认 `LLMClient` 实例的兼容入口；签名、返回值、错误映射与追踪行为不变。
+- 其他 LLM OOP 服务：`maple.llm.config.LLMConfig`（`load_env`/`require_env`/`load_settings`/`get_model`/`get_base_url`/`get_api_key`）、`maple.llm.factory.ProviderFactory`（`create_builtin_provider_registry`/`create_llm`/`get_provider_capabilities`）、`maple.llm.tracing.TracingService`（`trace`/`build_callbacks`/`flush_tracing`/`trace_*_payload` 等）、`maple.llm.conformance.ProviderConformanceRunner`（`run`）；对应模块级函数保留为兼容委托入口。
 
 ## 4. Agent 会话与审批
 

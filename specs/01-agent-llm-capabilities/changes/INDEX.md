@@ -10,3 +10,6 @@
 | CR-20261222-150524 | task | applied | pyproject.toml、uv.lock、src/maple/**、tests、README、docs、specs、constitution | 迁移统一 maple 命名空间并收敛包入口 facade（0.2.0 破坏性变更） | 2026-12-22 |
 | CR-20261222-152154 | task | applied | pyproject.toml、uv.lock、src/maple/main.py、src/maple/llm/tools/{weather,order,after_sales}.py、tests、README、docs、specs、constitution | 移除演示入口与业务示例工具（0.3.0 破坏性变更） | 2026-12-22 |
 | CR-20261222-152939 | task | applied | pyproject.toml、uv.lock、README.md、tests/test_packaging.py、history | 分发名重命名为 maple-agent（0.4.0） | 2026-12-22 |
+| CR-20261222-200420 | task | applied | src/maple/llm/client.py、tests/test_llm_client.py、README.md、docs/llm开发手册.md、contracts、pyproject.toml、uv.lock | 将模型调用客户端重构为 OOP 服务类 LLMClient（0.5.0） | 2026-12-22 |
+| CR-20261222-201712 | task | applied | src/maple/llm/{config,factory,tracing,conformance}.py、src/maple/rag/{config,factory,negotiation,fusion,conformance}.py、tests、docs、contracts、pyproject.toml、uv.lock | 将其余核心模块重构为 OOP 服务类（0.6.0） | 2026-12-22 |
+| CR-20261222-210935 | bugfix | applied | src/maple/llm/{client,config,factory,tracing}.py、src/maple/rag/{config,factory,fusion}.py、tests、README.md、pyproject.toml、uv.lock | 修复 OOP 重构审查发现的问题（0.6.1） | 2026-12-22 |
