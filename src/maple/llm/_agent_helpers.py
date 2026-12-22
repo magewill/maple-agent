@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from abc import ABC
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -279,7 +280,7 @@ def _pending_requests_from_interrupt(
         raise LLMProviderError("工具审批中断数据无效")
     return requests
 
-class _AgentServiceBase:
+class _AgentServiceBase(ABC):
     """AgentService mixin 共享状态与测试可注入钩子的类型声明。"""
 
     _system_prompt: str

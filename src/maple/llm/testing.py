@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, override
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
@@ -184,9 +184,11 @@ class ScriptedChatModel(BaseChatModel):
     stream_error: Exception | None = None
 
     @property
+    @override
     def _llm_type(self) -> str:
         return "scripted-chat-model"
 
+    @override
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> ScriptedChatModel:
         _ = kwargs
         self.bound_tools = list(tools)
@@ -209,6 +211,7 @@ class ScriptedChatModel(BaseChatModel):
         self.index += 1
         return response
 
+    @override
     def _generate(
         self,
         messages: list[BaseMessage],
@@ -224,6 +227,7 @@ class ScriptedChatModel(BaseChatModel):
         message = self._next_response(messages)
         return ChatResult(generations=[ChatGeneration(message=message)])
 
+    @override
     def _stream(
         self,
         messages: list[BaseMessage],
@@ -243,6 +247,7 @@ class ScriptedChatModel(BaseChatModel):
             ):
                 raise self.stream_error or RuntimeError("stream interrupted")
 
+    @override
     async def _agenerate(
         self,
         messages: list[BaseMessage],
@@ -260,6 +265,7 @@ class ScriptedChatModel(BaseChatModel):
         message = self._next_response(messages)
         return ChatResult(generations=[ChatGeneration(message=message)])
 
+    @override
     async def _astream(
         self,
         messages: list[BaseMessage],
@@ -291,7 +297,7 @@ def _message_to_chunks(
     if content:
         size = max(1, chunk_size)
         for start in range(0, len(content), size):
-            parts.append(AIMessageChunk(content=content[start : start + size]))
+            parts.append(AIMessageChunk())
     if message.tool_calls:
         tool_call_chunks = []
         for index, call in enumerate(message.tool_calls):
@@ -304,9 +310,9 @@ def _message_to_chunks(
                     "type": "tool_call_chunk",
                 }
             )
-        parts.append(AIMessageChunk(content="", tool_call_chunks=tool_call_chunks))
+        parts.append(AIMessageChunk(tool_call_chunks=tool_call_chunks))
     if not parts:
-        parts.append(AIMessageChunk(content=""))
+        parts.append(AIMessageChunk())
     last = len(parts) - 1
     for position, chunk in enumerate(parts):
         metadata = message.usage_metadata if position == last else None
@@ -329,9 +335,11 @@ class AlwaysToolCallChatModel(ScriptedChatModel):
     call_id_prefix: str = Field(default="call", min_length=1)
 
     @property
+    @override
     def _llm_type(self) -> str:
         return "always-tool-call-chat-model"
 
+    @override
     def _next_response(self, messages: list[BaseMessage]) -> AIMessage:
         self.recorded_inputs.append(list(messages))
         error = self._current_error()
@@ -380,6 +388,7 @@ class StructuredScriptedModel(ScriptedChatModel):
     structured_bind_error: Exception | None = None
     structured_calls: list[Any] = Field(default_factory=list)
 
+    @override
     def with_structured_output(
         self, schema: Any, *, include_raw: bool = False, **kwargs: Any
     ) -> Any:

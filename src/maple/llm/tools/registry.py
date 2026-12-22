@@ -6,7 +6,7 @@ import math
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import Any, cast
+from typing import Any, cast, override
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ToolCallRequest
@@ -106,6 +106,7 @@ class _ToolSafetyMiddleware(AgentMiddleware):
             },
         )
 
+    @override
     def wrap_tool_call(
         self,
         request: ToolCallRequest,
@@ -127,6 +128,7 @@ class _ToolSafetyMiddleware(AgentMiddleware):
             return self._error_message(exc, name, call_id)
         return _tool_message_from_result(result, call_id)
 
+    @override
     async def awrap_tool_call(
         self,
         request: ToolCallRequest,

@@ -4,7 +4,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from types import TracebackType
-from typing import Any, Self, cast
+from typing import Any, Self, cast, override
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
@@ -105,6 +105,7 @@ class LLMClient(_ClientRequestMixin, _ClientStreamMixin):
                 type(close_exc).__name__,
             )
 
+    @override
     def _trace(
         self,
         name: str,
@@ -115,6 +116,7 @@ class LLMClient(_ClientRequestMixin, _ClientStreamMixin):
     ) -> Any:
         return trace(name, input, metadata=metadata, **kwargs)
 
+    @override
     def _build_callbacks(
         self, callbacks: Sequence[BaseCallbackHandler] | None = None
     ) -> list[Any]:

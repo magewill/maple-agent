@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, override
 
 from langchain.agents import create_agent
 from langchain_core.callbacks import BaseCallbackHandler
@@ -31,6 +31,7 @@ class AgentService(
     便捷决定；支持 `with` / `async with` 上下文管理，退出时刷新追踪。
     """
 
+    @override
     def _trace(
         self,
         name: str,
@@ -41,11 +42,13 @@ class AgentService(
     ) -> Any:
         return trace(name, input, metadata=metadata, **kwargs)
 
+    @override
     def _build_callbacks(
         self, callbacks: Sequence[BaseCallbackHandler] | None = None
     ) -> list[Any]:
         return build_callbacks(callbacks)
 
+    @override
     def _create_agent(self, **kwargs: Any) -> Any:
         return create_agent(**kwargs)
 

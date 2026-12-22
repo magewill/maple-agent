@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from enum import StrEnum
+from typing import override
 
 
 class LLMErrorCategory(StrEnum):
@@ -48,6 +49,7 @@ class LLMError(Exception):
         )
         self.context: dict[str, str] = dict(context) if context else {}
 
+    @override
     def __str__(self) -> str:
         return self.message
 

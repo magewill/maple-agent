@@ -31,12 +31,12 @@ ResponseModelT = TypeVar("ResponseModelT", bound=BaseModel)
 class _LLMClientBase:
     """LLMClient mixin 共享状态与测试可注入钩子的类型声明。"""
 
-    _llm: BaseChatModel | None
-    _callbacks: tuple[BaseCallbackHandler, ...] | None
-    _settings: LLMSettings | None
-    _registry: ProviderRegistry | None
-    _capabilities: ProviderCapabilities | None
-    _enable_tracing: bool | None
+    _llm: BaseChatModel | None = None
+    _callbacks: tuple[BaseCallbackHandler, ...] | None = None
+    _settings: LLMSettings | None = None
+    _registry: ProviderRegistry | None = None
+    _capabilities: ProviderCapabilities | None = None
+    _enable_tracing: bool | None = None
 
     def _trace(
         self,

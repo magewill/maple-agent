@@ -6,7 +6,7 @@ import os
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, get_args
+from typing import Any, Literal, get_args, override
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
@@ -113,6 +113,7 @@ class _ModelInputRecorder(BaseCallbackHandler):
     def __init__(self) -> None:
         self.inputs: list[list[Any]] = []
 
+    @override
     def on_chat_model_start(
         self, serialized: Any, messages: Any, **kwargs: Any
     ) -> None:

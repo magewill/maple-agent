@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import override
 
 
 class ErrorCategory(StrEnum):
@@ -32,6 +33,7 @@ class RagError(Exception):
             self.default_retryable if retryable is None else retryable
         )
 
+    @override
     def __str__(self) -> str:
         return self.message
 
