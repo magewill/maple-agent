@@ -204,12 +204,15 @@ class ToolResult(BaseModel):
     error_category: LLMErrorCategory | None = Field(
         default=None, description="失败时的错误类别"
     )
+    retryable: bool = Field(default=False, description="失败时是否可重试")
     duration_ms: float | None = Field(default=None, ge=0, description="执行耗时（毫秒）")
 
     @model_validator(mode="after")
     def _validate_result(self) -> ToolResult:
         if self.is_error and self.error_category is None:
             raise ValueError("is_error=True 时必须提供 error_category")
+        if self.retryable and not self.is_error:
+            raise ValueError("成功结果不能标记 retryable=True")
         return self
 
 

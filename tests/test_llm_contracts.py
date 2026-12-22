@@ -176,6 +176,8 @@ def test_tool_result_and_record_invariants() -> None:
     with pytest.raises(ValidationError):
         ToolResult(tool_name="t", content="failed", is_error=True)
     with pytest.raises(ValidationError):
+        ToolResult(tool_name="t", content="ok", retryable=True)
+    with pytest.raises(ValidationError):
         ToolResult(tool_name="t", content="ok", duration_ms=-1)
 
     record = ToolCallRecord(

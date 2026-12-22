@@ -27,6 +27,7 @@
 | `LLM_HISTORY_MAX_MESSAGES` | `history_max_messages` | 否 | `50` | 非整数/`< 1` 抛 `LLMConfigurationError` 并报变量名 |
 | `LLM_TOOL_TIMEOUT_SECONDS` | `tool_timeout_seconds` | 否 | `10.0` | 非数值/非正数/非有限值抛 `LLMConfigurationError` 并报变量名 |
 | `LLM_TRACE_CONTENT` | 不属于 `LLMSettings`（`tracing.py` 读取） | 否 | `false` | 无法识别为真值时按 `false` 处理；为真时启用内容级追踪并执行脱敏 |
+| `MCP_SERVERS` | 不属于 `LLMSettings`（`src/llm/mcp/config.py` 的 `load_mcp_settings()` 读取） | 仅 MCP 工具源需要 | — | 缺失/空白/非法 JSON/校验失败抛 `LLMConfigurationError` 并报变量名；错误仅含字段路径与原因（`hide_input_in_errors=True`），不泄露配置值/密钥 |
 
 既有环境加载/访问函数保持名称兼容：`load_env()`、`load_settings()`、`get_model()`、`get_base_url()`、`get_api_key()`；可新增 `require_env(name)` 辅助。配置校验错误统一改为 `LLMConfigurationError`（D-1 迁移）。
 
@@ -42,7 +43,9 @@
 - 模型服务失败按提供方适配器的 `classify_error` 分类：超时/限流/连接失败/5xx 为 `retryable=True`；认证失败/内容策略/配置错误为 `False`；未归类失败为 `LLMProviderError`。
 - 对外错误消息使用安全模板（操作类型 + 安全上下文标识 + 通用原因），不包含原始异常消息、内部路径、请求头、密钥或完整连接串；`raise ... from exc` 保留原始原因供内部调试。
 - 失败不得伪装为空回复、空 `ToolResult` 列表或默认成功结果；合法空结果（如空历史）与失败可区分。
+- 工具执行失败以 `ToolResult(is_error=True, error_category=..., retryable=...)` 返回；`retryable` 来自原始 `LLMError.retryable`（超时/连接类为 `True`），`ToolMessage.artifact` 与 `tool_call` 追踪同步携带该标记，成功结果不得标记 `retryable=True`。
 - 旧兼容入口 `chat_with_tools` 在运行停在等待审批时抛出 `LLMApprovalRequiredError`，不得静默丢弃待审批状态。
+- MCP 错误使用 `LLMMcpError`（`category=mcp`，默认 `retryable=False`）与子类 `LLMMcpConnectionError`（`retryable=True`）；可选依赖缺失映射为 `LLMMissingDependencyError`，MCP 超时映射为 `LLMTimeoutError`。对外消息不得包含 URL、请求头/环境变量、原始服务端错误文本或密钥。
 
 ## 4. 提供方契约
 
@@ -183,36 +186,77 @@ class ToolRegistry:
 - 声明：显式 `declaration` 优先，其次工具元数据中的 `declare_tool` 声明，均缺失默认 `ToolDeclaration(side_effect=True, required_scopes=())`；`requires_approval(name)` 对 `side_effect=True` 返回 `True`。
 - 策略：`ToolPolicy` 禁止的工具不包含在 `tools` 属性（不提供给 Agent）；直接 `get`/`invoke` 被禁止工具抛 `LLMToolPermissionError`；策略校验在工具执行前完成。
 - 副作用隔离：公共 `ToolRegistry.invoke/ainvoke` 不接受审批参数，直接调用 `side_effect=True` 工具始终抛 `LLMToolPermissionError`；副作用工具仅能经 `AgentService` 的中断-恢复审批流程由内部工具中间件执行。中间件要求工具调用名与注册名精确匹配（不做去空白归一化）、对调用校验一次性审批记录，并为未知/策略/审批错误生成错误 `ToolMessage`。
-- 错误：重复注册抛 `LLMDuplicateToolError`；未知工具抛 `LLMToolNotFoundError`；参数不符合输入模式、工具运行时异常与超时均转换为 `ToolResult(is_error=True, error_category=...)`（`validation` / `tool` / `timeout`），错误内容为脱敏安全消息（不含原始异常文本/内部路径/密钥）。
+- 错误：重复注册抛 `LLMDuplicateToolError`；未知工具抛 `LLMToolNotFoundError`；参数不符合输入模式、工具运行时异常与超时均转换为 `ToolResult(is_error=True, error_category=..., retryable=...)`（`validation` / `tool` / `timeout` 等，超时/连接类可重试），错误内容为脱敏安全消息（不含原始异常文本/内部路径/密钥）。
 - 超时：每次调用受 `default_timeout_seconds`（或注册级别配置）限制；超时返回 `ToolResult(is_error=True, error_category="timeout")`；同步执行使用每注册表至多 16 个守护线程配额，超时后工作线程无法强杀但为守护线程且并发受限（手册说明）；异步调用可取消协程，公开 `ainvoke` 取消以 `LLMCancelledError` 类型化返回并记录追踪取消状态（Agent 内部路径保留原始 `CancelledError` 传播以支持任务取消）。
 - 追踪：每次工具执行产生 `tool_call` 追踪记录（工具名、调用标识、状态、错误类别、耗时，按策略附带安全参数/结果摘要）。
 - 不可信数据：工具输出仅作为数据回传模型与调用方，不得作为指令改变系统提示、工具权限或执行策略。
 - 既有演示工具声明：`get_weather`、`query_order`、`query_after_sales` 为只读（`side_effect=False`）；`create_after_sales_request` 为副作用（`side_effect=True`）；工具函数签名与返回值保持兼容。
 - Agent 路径：私有中间件包裹 `wrap_tool_call`/`awrap_tool_call`，复用同一超时/策略/脱敏/追踪规则，并以 `ToolMessage(status="error", artifact={"error_category": ...})` 回传工具失败，保持 `tool_call_id` 配对。
 
-## 7. 追踪契约
+## 7. MCP 工具源契约
+
+实现位于 `src/llm/mcp/`（`contracts.py`、`config.py`、`provider.py`），通过现有工具边界接入，不修改 Agent 与 `ToolRegistry` 调用方：
+
+```python
+class McpTransport(StrEnum):
+    STDIO = "stdio"; HTTP = "http"; SSE = "sse"
+
+class McpServerConfig(BaseModel): ...   # 冻结模型，字段见 docs/llm开发手册.md §6.1
+class McpSettings(BaseModel): ...       # servers: tuple[McpServerConfig, ...]，server_id 唯一
+
+class McpAdapter(Protocol):
+    async def list_tools(self) -> Sequence[BaseTool]: ...  # 返回工具须为 StructuredTool
+
+McpAdapterFactory = Callable[[McpServerConfig], McpAdapter]
+
+def load_mcp_settings() -> McpSettings: ...
+def normalize_mcp_tool_name(server_id: str, tool_name: str) -> str: ...
+def build_fastmcp_transport(config: McpServerConfig) -> Any: ...  # 可选 FastMCP 传输边界
+def build_mcp_adapter(config: McpServerConfig) -> McpAdapter: ...
+
+class McpToolProvider:
+    def __init__(self, servers: Sequence[McpServerConfig] | McpSettings, *,
+                 adapter_factory: McpAdapterFactory | None = None) -> None: ...
+    @property
+    def servers(self) -> tuple[McpServerConfig, ...]: ...
+    async def __aenter__(self) -> McpToolProvider: ...
+    async def __aexit__(...) -> None: ...
+    async def aclose(self) -> None: ...
+    async def get_tools(self) -> list[BaseTool]: ...
+```
+
+- 配置与安全：`load_mcp_settings()` 读取 `MCP_SERVERS` JSON（对象映射自动注入 `server_id`，或对象数组）；`McpServerConfig`/`McpSettings` 冻结、`hide_input_in_errors=True`、`extra="forbid"` 拒绝未知字段；`env`/`headers`/`tool_declarations` 为不可变映射，`env`/`headers` 使用 `SecretStr` 且拒绝空白键/值，名称去空白后冲突报错；`url` 仅允许无内嵌凭据、无空白、含合法主机名与 1-65535 端口的 `http`/`https` 地址；`timeout_seconds` 拒绝布尔值；stdio/http/sse 字段互斥；`allowed_tools`/`denied_tools`/`tool_declarations` 名称去除首尾空白。
+- 依赖治理：可选依赖在 `pyproject.toml` 的 `[project.optional-dependencies] mcp` 声明为 `langchain[mcp]>=1.7.0` 并同步 `uv.lock`；默认基础依赖约束不变。`fastmcp` 与 `langchain.mcp` 仅在构造传输/适配器时懒加载，缺失映射为 `LLMMissingDependencyError`（包含依赖名与 `uv sync --extra mcp` 提示）；模块导入期不导入 FastMCP。
+- 发现与转换：仅处理 `enabled=True` 的服务端；发现阶段（`adapter_factory` 构造与 `list_tools()`）受 `timeout_seconds` 限制（工具转换在返回前同步完成）；返回项必须是 `BaseTool` 且名称非空，非 `StructuredTool` 在发现阶段抛 `LLMMcpError`。按原始工具名应用 `allowed_tools`/`denied_tools`（deny 优先），经 `normalize_mcp_tool_name` 生成 `server_id__tool`（非 `[A-Za-z0-9_-]` 替换为 `_`，超过 64 字符截断并追加 8 位 sha256 后缀），同名冲突（服务端内或跨服务端）抛 `LLMMcpError`。转换工具保留原描述/schema/`mcp` 元数据，写入 `metadata["maple_mcp"]={"server_id","original_name","transport"}`，并通过 `declare_tool` 写入声明。
+- 声明优先级：`tool_declarations[original_name]` > `trust_read_only_hints=True` 且服务端 `mcp.tool.annotations` 的 `read_only_hint`/`readOnlyHint` 为真时只读 > 默认 `ToolDeclaration(side_effect=True, required_scopes=())`；默认不信任服务端 hint。
+- 调用与结果：转换后的工具为同时具备同步/异步入口的 `StructuredTool`；异步调用原生执行，同步调用在无运行中事件循环时直接运行协程、已有事件循环时转入有界守护桥接线程（最多 16 并发）；同步函数型工具同样在守护线程执行并受超时限制。发现与 MCP 单次调用（同步/异步、协程/同步函数）均受 `timeout_seconds` 限制。结果 `(content, artifact)` 归一化为字符串：文本块按序换行拼接、图片/音频/文件为占位标记（官方 `langchain.mcp` 音频块当前抛 `NotImplementedError`）、无文本时回退 `artifact["structured_content"]` JSON（保留非 ASCII、按键排序）、空内容为空字符串、其他内容 JSON 序列化。
+- 错误映射：发现/调用超时 -> `LLMTimeoutError`；遍历异常链（含官方适配器 `ToolException` 的 `__cause__`）中 `ConnectionError` -> `LLMMcpConnectionError`、`TimeoutError` -> `LLMTimeoutError`、`ImportError` -> `LLMMissingDependencyError`；带其他 cause 的 `ToolException` -> `LLMMcpError`（仅含服务端标识、工具名与异常类型名）；无 cause 的服务端 `ToolException` 保留由 `ToolRegistry` 归为脱敏工具失败；`LLMError` 原样传播。任一启用服务端失败即终止发现，不返回部分结果。
+- 生命周期与追踪：`McpToolProvider` 不持有隐藏长连接，官方适配器按发现/调用生命周期打开和关闭连接；`aclose()` 幂等。每次发现产生 `mcp.list_tools` span，输入含 `server_id`/`transport`，metadata 含 `operation`/`server_id`/`transport`，成功输出 `tool_count`，失败由统一 `trace` 记录安全错误类别/状态；不记录 URL、headers/env 或工具参数。
+
+## 8. 追踪契约
 
 - 保留既有函数与签名：`is_tracing_enabled()`、`check_tracing_auth()`、`get_langfuse_handler()`、`build_callbacks(callbacks=None)`、`trace(name, input=None, ...)`、`flush_tracing()`；导入期不调用 `load_env()`。
 - `trace` 新增可选 `metadata` 关键字；观测记录安全元数据：操作类型、提供方/模型（可确定时）、状态（成功/失败/超时/取消/等待审批等）、错误类别与可重试标记（失败时）、`duration_ms`、可用时的 `usage`（input/output/total tokens）或计数字段、会话/工具标识（适用时）；工具失败记录 `retryable`，未知工具/策略/审批错误也产生 `tool_call` 失败 span，审批校验失败也产生 `agent.resume` span。
 - 内容策略：`LLM_TRACE_CONTENT` 默认 `false`，此时不记录消息正文、系统提示、工具参数值/完整结果或敏感输入；设为真时记录内容前须脱敏（任意非空已配置的 `LLM_API_KEY`、`LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY` 值，包含短值；`scheme://user:password@host` 连接串；敏感 mapping key；`api_key=...`/`token=...` 键值模式）。`AgentResponse` 的 `arguments_summary`/`result_summary` 与 `ApprovalRequest.arguments_summary` 同样在截断前脱敏。
 - 追踪 SDK 初始化/观测/回调/flush 异常被捕获并记录标准日志、降级为空操作或忽略，不改变主流程结果/错误语义；`check_tracing_auth` 失败抛 `LLMTracingError`（安全消息，保留原因链）。
 - 短生命周期进程继续由调用方在退出前调用 `flush_tracing()`；其失败降级记录日志。
-- 覆盖操作：`chat`/`achat`/`chat_structured`/`achat_structured`/流式对话、`agent.run`/`agent.arun`/`agent.resume`/`agent.aresume`/流式 Agent、`tool_call` 与审批动作（批准/拒绝计数与状态）；`chat_with_tools` 兼容入口保留 `chat_with_tools` span。
+- 覆盖操作：`chat`/`achat`/`chat_structured`/`achat_structured`/流式对话、`agent.run`/`agent.arun`/`agent.resume`/`agent.aresume`/流式 Agent、`tool_call`、审批动作（批准/拒绝计数与状态）与 MCP 工具发现 `mcp.list_tools`；`chat_with_tools` 兼容入口保留 `chat_with_tools` span。
 
-## 8. 兼容与演进约束
+## 9. 兼容与演进约束
 
 - 保留既有公开符号与调用方式：`ChatMessage`、`ChatRequest`、`ChatResponse`、`ToolResult`、`LLMSettings`、`load_env`、`load_settings`、`get_model`、`get_base_url`、`get_api_key`、`create_llm`、`chat`、`chat_structured`、`chat_with_tools`、`ToolRegistry`、三个演示工具及其输入/输出模型、追踪函数与 `src/llm/__init__.py` 既有导出；新增字段均带默认值。
 - 错误类型收敛（D-1）为有意契约变更：原先捕获 `ValueError`/`RuntimeError` 的调用方需迁移为捕获 `LLMError` 对应子类；保持原有校验消息语义（如 `system_prompt`、`max_iterations` 错误文本），迁移说明写入开发手册与 CR/变更说明。
 - 既有示例入口 `maple = "maple:main"` 保持可运行；入口更新为演示副作用审批中断-恢复流程，不改变命令行入口声明。
-- 不修改 `src/rag/`、`pyproject.toml` 依赖与 `uv.lock`；不新增顶层目录；`tests/` 与 `docs/` 属于宪法固定骨架，用于收敛 D-3/D-4。
+- 不修改 `src/rag/` 与现有模型提供方依赖；不新增顶层目录；`tests/` 与 `docs/` 属于宪法固定骨架。MCP 工具源已作为独立后续任务补充（后续评审修复同步增强）：仅新增可选 extra `mcp`（`langchain[mcp]>=1.7.0`）并同步 `pyproject.toml`/`uv.lock`，默认基础依赖约束与未启用 MCP 时行为保持不变；`ToolResult` 新增 `retryable: bool=False` 字段为向后兼容扩展。
 - 新增模型提供方：实现 `ProviderAdapter`、经 `ProviderRegistry.register` 登记、运行 `run_provider_conformance`、更新手册不支持能力表与开发手册；调用方/契约无需修改。
 - 新增工具来源：实现 `BaseTool` 并通过 `declare_tool`（或注册声明）登记，自动获得策略、超时、脱敏、审批与追踪能力；调用方与执行层无需修改。
 
-## 9. 覆盖边界与已知限制
+## 10. 覆盖边界与已知限制
 
 - 同步工具超时仅停止等待并返回超时结果，无法强制终止已运行的 Python 线程；实现使用每注册表至多 16 个守护线程配额（`MAX_SYNC_TOOL_THREADS`），超时后后台线程可能继续运行至结束但不会阻塞进程退出且并发有界；异步路径可取消协程。
 - 无 `session_id` 的副作用工具调用（`AgentService.run/arun/stream/astream`）无法暂停恢复，抛 `LLMApprovalRequiredError`；需使用 `session_id` 进行中断-恢复审批。
 - `InMemorySessionStore` 与 `AgentService` 待审批 continuation 为进程内状态，进程重启后丢失；外部持久化适配器不在本次范围，可替换边界为 `SessionStore` 协议。
 - 流式审批中断后以 `resume`/`aresume` 非流式恢复；恢复流式不在本次契约范围。
-- MCP 协议适配、Skill 技能包、HTTP/SSE 传输层、自动重试/熔断/多模型回退、多模态、批处理、缓存、子 Agent 编排与自动历史摘要不在本次范围。
+- Skill 技能包、HTTP/SSE 传输层、自动重试/熔断/多模型回退、多模态、批处理、缓存、子 Agent 编排与自动历史摘要不在本次范围。
+- MCP 工具源（§7）当前仅支持客户端工具发现/调用（stdio/http/sse），依赖 beta 的 `langchain.mcp` 与可选 `fastmcp`；MCP prompts/resources、sampling/roots、服务端模式、长连接池、OAuth 流程、二进制内容透传（官方 `langchain.mcp` 不支持音频块）与进度通知/流式工具输出不在范围；适配器与同步工具在守护线程执行、超时后无法强制终止；非 `StructuredTool` 工具在发现阶段被拒绝；实际 MCP 依赖集成测试在未安装 `fastmcp`/`mcp` 或导入失败时跳过并说明原因。
 - `gemini` 不支持且不新增依赖；真实 Gemini 集成需先修订宪法依赖约束后单独立项。

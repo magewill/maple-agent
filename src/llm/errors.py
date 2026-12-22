@@ -25,6 +25,7 @@ class LLMErrorCategory(StrEnum):
     CANCELLED = "cancelled"
     SESSION = "session"
     OBSERVABILITY = "observability"
+    MCP = "mcp"
 
 
 class LLMError(Exception):
@@ -59,7 +60,7 @@ class LLMConfigurationError(LLMError):
 
 
 class LLMMissingDependencyError(LLMError):
-    """已选提供方缺少运行时依赖。"""
+    """提供方适配器或可选能力（如 MCP）缺少运行时依赖。"""
 
     category = LLMErrorCategory.MISSING_DEPENDENCY
     default_retryable = False
@@ -203,3 +204,17 @@ class LLMTracingError(LLMError):
 
     category = LLMErrorCategory.OBSERVABILITY
     default_retryable = False
+
+
+class LLMMcpError(LLMError):
+    """MCP 适配器/传输初始化、工具发现与调用失败基类。"""
+
+    category = LLMErrorCategory.MCP
+    default_retryable = False
+
+
+class LLMMcpConnectionError(LLMMcpError):
+    """MCP 服务或工具连接失败（网络/进程管道不可用）。"""
+
+    category = LLMErrorCategory.MCP
+    default_retryable = True

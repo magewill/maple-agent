@@ -32,6 +32,11 @@ dependencies = [
     "python-dotenv>=1.2.4",
 ]
 
+[project.optional-dependencies]
+mcp = [
+    "langchain[mcp]>=1.7.0",
+]
+
 [dependency-groups]
 dev = [
     "pyright>=1.1.414",

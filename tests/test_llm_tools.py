@@ -404,6 +404,7 @@ def test_tool_errors_emit_sanitized_trace_span_with_retryable(
 
     timeout_result = registry.invoke("slow_tool", {"seconds": 0.3})
     assert timeout_result.is_error is True
+    assert timeout_result.retryable is True
     timeout_output = records[-1]["updates"][-1]["output"]
     assert timeout_output["status"] == "error"
     assert timeout_output["error_category"] == "timeout"

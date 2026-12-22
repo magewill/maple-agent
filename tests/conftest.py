@@ -8,6 +8,7 @@ def _isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """隔离本地 .env 与外部服务凭据，确保单测不依赖真实环境。"""
     monkeypatch.setattr("llm.config.load_env", lambda: None)
     monkeypatch.setattr("llm.tracing.load_env", lambda: None)
+    monkeypatch.setattr("llm.mcp.config.load_env", lambda: None)
     monkeypatch.setattr("rag.config.load_env", lambda: None)
     for key in (
         "LLM_PROVIDER",
@@ -19,6 +20,7 @@ def _isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "LLM_HISTORY_MAX_MESSAGES",
         "LLM_TOOL_TIMEOUT_SECONDS",
         "LLM_TRACE_CONTENT",
+        "MCP_SERVERS",
         "LANGFUSE_PUBLIC_KEY",
         "LANGFUSE_SECRET_KEY",
         "LANGFUSE_BASE_URL",

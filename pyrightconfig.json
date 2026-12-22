@@ -2,11 +2,8 @@
     "venvPath": ".",
     "venv": ".venv",
     "pythonVersion": "3.12",
-    "reportAny": "none",
-    "reportExplicitAny": "none",
     "reportUnknownVariableType": "none",
     "reportImplicitStringConcatenation": "none",
-    "reportUnannotatedClassAttribute": "none",
     "reportUnknownMemberType": "none",
     "reportUnknownArgumentType": "none",
     "reportUnusedCallResult": "none"

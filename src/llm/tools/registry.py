@@ -56,16 +56,12 @@ def declare_tool(
     return tool
 
 
-def _category_retryable(category: LLMErrorCategory | None) -> bool:
-    return category is LLMErrorCategory.TIMEOUT
-
-
 def _tool_message_from_result(result: ToolResult, call_id: str) -> ToolMessage:
     artifact: dict[str, Any] = {
         "error_category": (
             result.error_category.value if result.error_category is not None else None
         ),
-        "retryable": _category_retryable(result.error_category),
+        "retryable": result.retryable if result.is_error else False,
         "duration_ms": result.duration_ms,
     }
     return ToolMessage(
@@ -474,6 +470,7 @@ class ToolRegistry:
                 f"工具 {tool_name} 执行超时",
                 tool_call_id=tool_call_id,
                 started=started,
+                retryable=True,
             )
         error = outcome.get("error")
         if error is not None:
@@ -513,6 +510,7 @@ class ToolRegistry:
                 f"工具 {tool_name} 执行超时",
                 tool_call_id=tool_call_id,
                 started=started,
+                retryable=True,
             )
         except ValidationError:
             return self._error_result(
@@ -529,6 +527,7 @@ class ToolRegistry:
                 f"工具 {tool_name} 执行失败（{exc.category.value}）",
                 tool_call_id=tool_call_id,
                 started=started,
+                retryable=exc.retryable,
             )
         except Exception:  # noqa: BLE001 工具异常统一脱敏为结构化结果
             return self._error_result(
@@ -569,6 +568,7 @@ class ToolRegistry:
                 f"工具 {tool_name} 执行失败（{error.category.value}）",
                 tool_call_id=tool_call_id,
                 started=started,
+                retryable=error.retryable,
             )
         if isinstance(error, TimeoutError):
             return self._error_result(
@@ -577,6 +577,7 @@ class ToolRegistry:
                 f"工具 {tool_name} 执行超时",
                 tool_call_id=tool_call_id,
                 started=started,
+                retryable=True,
             )
         if isinstance(error, Exception):
             return self._error_result(
@@ -604,6 +605,7 @@ class ToolRegistry:
         *,
         tool_call_id: str | None,
         started: float,
+        retryable: bool = False,
     ) -> ToolResult:
         return ToolResult(
             tool_name=tool_name,
@@ -611,6 +613,7 @@ class ToolRegistry:
             is_error=True,
             tool_call_id=tool_call_id,
             error_category=category,
+            retryable=retryable,
             duration_ms=_elapsed_ms(started),
         )
 
@@ -661,7 +664,7 @@ def _update_tool_trace(observation: Any, result: ToolResult) -> None:
         "duration_ms": result.duration_ms,
     }
     if result.is_error:
-        output["retryable"] = _category_retryable(result.error_category)
+        output["retryable"] = result.retryable
     if is_content_tracing_enabled():
         output["result_summary"] = summarize_text(
             str(redact_trace_value(result.content))

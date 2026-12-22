@@ -47,6 +47,31 @@
 - `ProviderConformanceCheckResult`：`name: str`（非空）、`passed: bool`、`message: str`（非空）。
 - `ProviderConformanceReport`：`provider_id: str`（非空）、`results: list[ProviderConformanceCheckResult]`；只读属性 `passed: bool`（非空且全部通过）、`failed_names: list[str]`。
 
+### 1.5 MCP 工具源配置与适配器契约（冻结）
+
+`McpTransport = StrEnum("stdio", "http", "sse")`。
+
+`McpServerConfig`（冻结，`hide_input_in_errors=True`，`extra="forbid"`，`env`/`headers`/`tool_declarations` 为不可变映射）：
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `server_id` | `str` | — | 字母数字开头，允许 `_`、`-`；去首尾空白；唯一 |
+| `transport` | `McpTransport` | — | `stdio` / `http` / `sse`；与传输字段互斥 |
+| `enabled` | `bool` | `True` | 禁用的服务端不构造适配器 |
+| `command` / `args` / `cwd` | `str \| None` / `tuple[str, ...]` / `str \| None` | `None` / `()` / `None` | stdio 必填 `command`；`command`/`cwd` 去空白；`args` 不允许空白项 |
+| `env` | `Mapping[str, SecretStr]` | `{}` | stdio 环境变量；名称去空白后唯一、值非空白；不可变映射 |
+| `url` | `str \| None` | `None` | http/sse 必填；`http`/`https`、合法主机名、1-65535 端口、无内嵌凭据/空白 |
+| `headers` | `Mapping[str, SecretStr]` | `{}` | http/sse 请求头；规则同 `env`；不能用于 stdio |
+| `timeout_seconds` | `float` | `30.0` | `> 0` 且有限，拒绝布尔值；覆盖发现完整阶段与单次工具调用 |
+| `allowed_tools` | `frozenset[str] \| None` | `None` | 原始 MCP 工具名允许集合；`None` 不限制 |
+| `denied_tools` | `frozenset[str]` | `frozenset()` | 原始工具名禁止集合，优先于 `allowed_tools` |
+| `tool_declarations` | `Mapping[str, ToolDeclaration]` | `{}` | 按原始工具名覆盖声明；名称去空白后唯一；不可变映射 |
+| `trust_read_only_hints` | `bool` | `False` | 是否信任 `annotations.readOnlyHint`/`read_only_hint`；默认不信任 |
+
+`McpSettings`（冻结，`extra="forbid"`）：`servers: tuple[McpServerConfig, ...]`，`server_id` 在集合内唯一。`MCP_SERVERS` JSON 支持 `{"server_id": {...}}` 对象映射（自动填充并校验 `server_id`）或对象数组。
+
+适配器协议：`McpAdapter` 要求 `async list_tools() -> Sequence[BaseTool]`，返回项须为 `StructuredTool`（非 `StructuredTool` 在发现阶段抛 `LLMMcpError`）；`McpAdapterFactory = Callable[[McpServerConfig], McpAdapter]`；`build_mcp_adapter(config) -> McpAdapter` 懒加载官方 `langchain.mcp.MCPAdapter`。`McpToolProvider.get_tools()` 仅处理启用服务端，按原始名过滤、命名空间化为 `server_id__tool`（超 64 字符追加稳定哈希后缀），冲突抛 `LLMMcpError`；转换工具保留描述/schema/`mcp` 元数据，写入 `metadata["maple_mcp"]={"server_id","original_name","transport"}` 与 `maple_tool_declaration`。
+
 ## 2. 模型调用契约
 
 ### 2.1 `ChatMessage`（冻结，保留既有字段）
@@ -109,9 +134,10 @@
 | `is_error` | `bool` | `False` | 是否为失败结果（既有字段） |
 | `tool_call_id` | `str \| None` | `None` | 来自模型工具调用时的调用标识 |
 | `error_category` | `LLMErrorCategory \| None` | `None` | 失败时必填（`is_error=True` 时非 `None`） |
+| `retryable` | `bool` | `False` | 失败时来自原始 `LLMError.retryable`（超时/连接类为 `True`）；成功结果必须为 `False` |
 | `duration_ms` | `float \| None` | `None` | 耗时（非负，毫秒） |
 
-不变量：`is_error=True` 时 `error_category` 非空；错误 `content` 不含原始异常文本、内部路径或密钥。
+不变量：`is_error=True` 时 `error_category` 非空；`is_error=False` 时 `retryable` 必须为 `False`；错误 `content` 不含原始异常文本、内部路径或密钥；`ToolMessage.artifact` 与 `tool_call` 追踪同步携带 `retryable`。
 
 ### 3.4 `ToolCallRecord`（冻结）
 
@@ -215,7 +241,7 @@
 | 错误类 | 类别 | 默认 `retryable` | 使用场景 |
 | --- | --- | --- | --- |
 | `LLMConfigurationError` | `configuration` | `False` | 缺失/非法配置或环境变量、未知配置参数 |
-| `LLMMissingDependencyError` | `missing_dependency` | `False` | 提供方适配器运行依赖缺失（`ImportError`） |
+| `LLMMissingDependencyError` | `missing_dependency` | `False` | 提供方适配器或 MCP 可选依赖运行时依赖缺失（`ImportError`） |
 | `LLMUnsupportedProviderError` | `unsupported_capability` | `False` | 未注册或已知不受支持提供方（含 Gemini） |
 | `LLMUnsupportedCapabilityError` | `unsupported_capability` | `False` | 请求提供方未声明支持的结构化/流式/工具能力 |
 | `LLMValidationError` | `validation` | `False` | 请求/参数/审批决定校验失败 |
@@ -234,6 +260,8 @@
 | `LLMCancelledError` | `cancelled` | `False` | 调用取消 |
 | `LLMSessionError` | `session` | `False` | 会话并发冲突、未知会话、无待审批/重复恢复 |
 | `LLMTracingError` | `observability` | `False` | 追踪鉴权/刷新失败 |
+| `LLMMcpError` | `mcp` | `False` | MCP 适配器/传输初始化、工具发现或调用失败（含名称冲突） |
+| `LLMMcpConnectionError` | `mcp` | `True` | MCP 服务端或工具连接失败（网络/进程管道不可用） |
 
 ## 8. 关系摘要
 
