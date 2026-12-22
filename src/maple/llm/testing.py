@@ -15,9 +15,7 @@ from .errors import LLMValidationError
 FinishReason = Literal["stop", "tool_calls", "length", "content_filter"]
 ToolCallArgs = Mapping[str, Any] | BaseModel | None
 ToolCallSpec = (
-    Mapping[str, Any]
-    | tuple[str, ToolCallArgs]
-    | tuple[str, ToolCallArgs, str | None]
+    Mapping[str, Any] | tuple[str, ToolCallArgs] | tuple[str, ToolCallArgs, str | None]
 )
 
 
@@ -292,12 +290,14 @@ class ScriptedChatModel(BaseChatModel):
 def _message_to_chunks(
     message: AIMessage, chunk_size: int
 ) -> Iterator[ChatGenerationChunk]:
-    content = message.content if isinstance(message.content, str) else str(message.content)
+    content = (
+        message.content if isinstance(message.content, str) else str(message.content)
+    )
     parts: list[AIMessageChunk] = []
     if content:
         size = max(1, chunk_size)
         for start in range(0, len(content), size):
-            parts.append(AIMessageChunk())
+            parts.append(AIMessageChunk(content=""))
     if message.tool_calls:
         tool_call_chunks = []
         for index, call in enumerate(message.tool_calls):
@@ -310,9 +310,9 @@ def _message_to_chunks(
                     "type": "tool_call_chunk",
                 }
             )
-        parts.append(AIMessageChunk(tool_call_chunks=tool_call_chunks))
+        parts.append(AIMessageChunk(content="", tool_call_chunks=tool_call_chunks))
     if not parts:
-        parts.append(AIMessageChunk())
+        parts.append(AIMessageChunk(content=""))
     last = len(parts) - 1
     for position, chunk in enumerate(parts):
         metadata = message.usage_metadata if position == last else None
