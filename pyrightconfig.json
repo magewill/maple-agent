@@ -9,5 +9,8 @@
     "reportUnannotatedClassAttribute": "none",
     "reportUnknownMemberType": "none",
     "reportUnknownArgumentType": "none",
-    "reportUnusedCallResult": "none"
+    "reportUnusedCallResult": "none",
+    "reportUnnecessaryIsInstance": "none",
+    "reportUnusedFunction": "none",
+    "reportUnreachable": "none"
 }

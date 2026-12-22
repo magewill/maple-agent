@@ -168,9 +168,7 @@ def _update_cancelled(
     _ = observation.update(output=output)
 
 
-def _bind_structured(
-    resolved: _ResolvedModel, schema: type[ResponseModelT]
-) -> Any:
+def _bind_structured(resolved: _ResolvedModel, schema: type[ResponseModelT]) -> Any:
     if not isinstance(schema, type) or not issubclass(schema, BaseModel):
         raise LLMValidationError(
             "schema 必须是 Pydantic BaseModel 子类",
@@ -195,7 +193,7 @@ def _bind_structured(
             "当前模型不支持结构化输出",
             context={"operation": "chat_structured"},
         ) from exc
-    except Exception as exc:  # noqa: BLE001 边界统一映射
+    except Exception as exc:
         raise _classify_exception(exc, resolved) from exc
 
 
@@ -227,7 +225,7 @@ def chat(
             response = resolved.model.invoke(messages, config=config)
         except LLMError:
             raise
-        except Exception as exc:  # noqa: BLE001 边界统一映射为类型化错误
+        except Exception as exc:
             raise _classify_exception(exc, resolved) from exc
         content = content_to_text(response.content)
         usage = usage_from_message(response)
@@ -287,7 +285,7 @@ async def achat(
             raise LLMCancelledError("对话调用已取消") from exc
         except LLMError:
             raise
-        except Exception as exc:  # noqa: BLE001 边界统一映射
+        except Exception as exc:
             raise _classify_exception(exc, resolved) from exc
         content = content_to_text(response.content)
         usage = usage_from_message(response)
@@ -350,7 +348,7 @@ def chat_structured(
                 "结构化输出不符合期望模式",
                 context={"operation": "chat_structured"},
             ) from exc
-        except Exception as exc:  # noqa: BLE001 边界统一映射
+        except Exception as exc:
             raise _classify_exception(exc, resolved) from exc
         if not isinstance(result, schema):
             raise LLMStructuredOutputError(
@@ -409,7 +407,7 @@ async def achat_structured(
                 "结构化输出不符合期望模式",
                 context={"operation": "chat_structured"},
             ) from exc
-        except Exception as exc:  # noqa: BLE001 边界统一映射
+        except Exception as exc:
             raise _classify_exception(exc, resolved) from exc
         if not isinstance(result, schema):
             raise LLMStructuredOutputError(
@@ -507,7 +505,7 @@ def stream_chat(
             raise
         except GeneratorExit:
             raise
-        except Exception as exc:  # noqa: BLE001 边界统一映射
+        except Exception as exc:
             errored = True
             raise _classify_exception(exc, resolved) from exc
         finally:
@@ -606,7 +604,7 @@ async def astream_chat(
             raise
         except GeneratorExit:
             raise
-        except Exception as exc:  # noqa: BLE001 边界统一映射
+        except Exception as exc:
             errored = True
             raise _classify_exception(exc, resolved) from exc
         finally:
