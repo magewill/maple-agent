@@ -24,7 +24,7 @@ from maple.llm.registry import ProviderRegistry
 from maple.llm.session import SessionStore
 from maple.llm.tools.registry import ToolRegistry, declare_tool
 
-from llm_fakes import ScriptedChatModel, StructuredScriptedModel, make_ai_message
+from maple.llm.testing import ScriptedChatModel, StructuredScriptedModel, make_ai_message
 
 
 class _LegacyPerson(BaseModel):

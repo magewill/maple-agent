@@ -43,6 +43,9 @@ from .messages import (
 from .provider import ProviderAdapter, ensure_capability
 from .registry import ProviderRegistry
 from .tracing import (
+    _guard_async_generator,
+    _guard_generator,
+    _tracing_scope,
     build_callbacks,
     trace,
     trace_content_output,
@@ -109,12 +112,14 @@ class LLMClient:
         settings: LLMSettings | None = None,
         registry: ProviderRegistry | None = None,
         capabilities: ProviderCapabilities | None = None,
+        enable_tracing: bool | None = None,
     ) -> None:
         self._llm = llm
         self._callbacks = tuple(callbacks) if callbacks is not None else None
         self._settings = settings
         self._registry = registry
         self._capabilities = capabilities
+        self._enable_tracing = enable_tracing
 
     def _options(
         self,
@@ -261,6 +266,27 @@ class LLMClient:
         capabilities: ProviderCapabilities | None = None,
     ) -> ChatResponse:
         """发送单次对话请求并返回类型化回复与元数据。"""
+        with _tracing_scope(self._enable_tracing):
+            return self._chat_impl(
+                request,
+                llm,
+                callbacks,
+                settings=settings,
+                registry=registry,
+                capabilities=capabilities,
+            )
+
+    def _chat_impl(
+        self,
+        request: ChatRequest,
+        llm: BaseChatModel | None = None,
+        callbacks: Sequence[BaseCallbackHandler] | None = None,
+        *,
+        settings: LLMSettings | None = None,
+        registry: ProviderRegistry | None = None,
+        capabilities: ProviderCapabilities | None = None,
+    ) -> ChatResponse:
+        """发送单次对话请求并返回类型化回复与元数据。"""
         options = self._options(
             llm, callbacks, settings, registry, capabilities
         )
@@ -311,6 +337,27 @@ class LLMClient:
         )
 
     async def achat(
+        self,
+        request: ChatRequest,
+        llm: BaseChatModel | None = None,
+        callbacks: Sequence[BaseCallbackHandler] | None = None,
+        *,
+        settings: LLMSettings | None = None,
+        registry: ProviderRegistry | None = None,
+        capabilities: ProviderCapabilities | None = None,
+    ) -> ChatResponse:
+        """异步发送单次对话请求。"""
+        with _tracing_scope(self._enable_tracing):
+            return await self._achat_impl(
+                request,
+                llm,
+                callbacks,
+                settings=settings,
+                registry=registry,
+                capabilities=capabilities,
+            )
+
+    async def _achat_impl(
         self,
         request: ChatRequest,
         llm: BaseChatModel | None = None,
@@ -387,6 +434,29 @@ class LLMClient:
         capabilities: ProviderCapabilities | None = None,
     ) -> ResponseModelT:
         """使用结构化输出调用模型，返回符合 schema 的 Pydantic 模型。"""
+        with _tracing_scope(self._enable_tracing):
+            return self._chat_structured_impl(
+                request,
+                schema,
+                llm,
+                callbacks,
+                settings=settings,
+                registry=registry,
+                capabilities=capabilities,
+            )
+
+    def _chat_structured_impl(
+        self,
+        request: ChatRequest,
+        schema: type[ResponseModelT],
+        llm: BaseChatModel | None = None,
+        callbacks: Sequence[BaseCallbackHandler] | None = None,
+        *,
+        settings: LLMSettings | None = None,
+        registry: ProviderRegistry | None = None,
+        capabilities: ProviderCapabilities | None = None,
+    ) -> ResponseModelT:
+        """使用结构化输出调用模型，返回符合 schema 的 Pydantic 模型。"""
         options = self._options(
             llm, callbacks, settings, registry, capabilities
         )
@@ -437,6 +507,29 @@ class LLMClient:
         return result
 
     async def achat_structured(
+        self,
+        request: ChatRequest,
+        schema: type[ResponseModelT],
+        llm: BaseChatModel | None = None,
+        callbacks: Sequence[BaseCallbackHandler] | None = None,
+        *,
+        settings: LLMSettings | None = None,
+        registry: ProviderRegistry | None = None,
+        capabilities: ProviderCapabilities | None = None,
+    ) -> ResponseModelT:
+        """异步结构化输出调用。"""
+        with _tracing_scope(self._enable_tracing):
+            return await self._achat_structured_impl(
+                request,
+                schema,
+                llm,
+                callbacks,
+                settings=settings,
+                registry=registry,
+                capabilities=capabilities,
+            )
+
+    async def _achat_structured_impl(
         self,
         request: ChatRequest,
         schema: type[ResponseModelT],
@@ -501,6 +594,29 @@ class LLMClient:
         return result
 
     def stream_chat(
+        self,
+        request: ChatRequest,
+        llm: BaseChatModel | None = None,
+        callbacks: Sequence[BaseCallbackHandler] | None = None,
+        *,
+        settings: LLMSettings | None = None,
+        registry: ProviderRegistry | None = None,
+        capabilities: ProviderCapabilities | None = None,
+    ) -> Iterator[ChatStreamEvent]:
+        """流式对话：按序产出增量文本事件与最终完成事件。"""
+        yield from _guard_generator(
+            self._stream_chat_impl(
+                request,
+                llm,
+                callbacks,
+                settings=settings,
+                registry=registry,
+                capabilities=capabilities,
+            ),
+            self._enable_tracing,
+        )
+
+    def _stream_chat_impl(
         self,
         request: ChatRequest,
         llm: BaseChatModel | None = None,
@@ -601,6 +717,39 @@ class LLMClient:
                     self._update_cancelled(observation, started)
 
     async def astream_chat(
+        self,
+        request: ChatRequest,
+        llm: BaseChatModel | None = None,
+        callbacks: Sequence[BaseCallbackHandler] | None = None,
+        *,
+        settings: LLMSettings | None = None,
+        registry: ProviderRegistry | None = None,
+        capabilities: ProviderCapabilities | None = None,
+    ) -> AsyncIterator[ChatStreamEvent]:
+        """异步流式对话。"""
+        inner = _guard_async_generator(
+            self._astream_chat_impl(
+                request,
+                llm,
+                callbacks,
+                settings=settings,
+                registry=registry,
+                capabilities=capabilities,
+            ),
+            self._enable_tracing,
+        )
+        try:
+            async for event in inner:
+                yield event
+        finally:
+            aclose = getattr(inner, "aclose", None)
+            if callable(aclose):
+                try:
+                    await cast(Any, aclose)()
+                except (Exception, asyncio.CancelledError):
+                    pass
+
+    async def _astream_chat_impl(
         self,
         request: ChatRequest,
         llm: BaseChatModel | None = None,

@@ -19,7 +19,7 @@ from maple.llm.messages import (
     usage_from_message,
     usage_from_metadata,
 )
-from llm_fakes import make_ai_message
+from maple.llm.testing import make_ai_message
 
 
 def test_to_langchain_messages_with_system_prompt_and_history() -> None:

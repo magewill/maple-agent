@@ -198,6 +198,38 @@ def _message_to_chunks(
         )
 
 
+class AlwaysToolCallChatModel(ScriptedChatModel):
+    """每轮固定返回同一工具调用的离线假模型，用于确定性验证迭代与审批边界。"""
+
+    tool_name: str = Field(default="conformance_tool", min_length=1)
+    tool_args: dict[str, Any] = Field(default_factory=dict)
+    call_id_prefix: str = Field(default="call", min_length=1)
+
+    @property
+    def _llm_type(self) -> str:
+        return "always-tool-call-chat-model"
+
+    def _next_response(self, messages: list[BaseMessage]) -> AIMessage:
+        self.recorded_inputs.append(list(messages))
+        error = self._current_error()
+        if error is not None:
+            self.index += 1
+            raise error
+        call_id = f"{self.call_id_prefix}_{self.index}"
+        self.index += 1
+        return make_ai_message(
+            "",
+            tool_calls=[
+                {
+                    "name": self.tool_name,
+                    "args": dict(self.tool_args),
+                    "id": call_id,
+                }
+            ],
+            finish_reason="tool_calls",
+        )
+
+
 class SlowSyncTool:
     """测试辅助：可控阻塞同步工具（普通函数，由 @tool 包装）。"""
 
@@ -248,3 +280,15 @@ class StructuredScriptedModel(ScriptedChatModel):
                 return parent.structured_response
 
         return _StructuredRunnable()
+
+
+__all__ = [
+    "AlwaysToolCallChatModel",
+    "FailingToolError",
+    "FinishReason",
+    "ScriptedChatModel",
+    "SlowSyncTool",
+    "StructuredScriptedModel",
+    "cast_message",
+    "make_ai_message",
+]

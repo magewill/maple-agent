@@ -3,9 +3,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import contextmanager
-from typing import Any
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Generator,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextvars import ContextVar, Token
+from typing import Any, TypeVar, cast
 
 from .config import load_env
 from .contracts import TokenUsage
@@ -22,6 +30,128 @@ ENV_LANGFUSE_TRACING_ENABLED = "LANGFUSE_TRACING_ENABLED"
 ENV_LLM_TRACE_CONTENT = "LLM_TRACE_CONTENT"
 
 _TRUTHY = {"1", "true", "yes", "on"}
+_TRACING_OVERRIDE: ContextVar[bool | None] = ContextVar(
+    "maple_tracing_override", default=None
+)
+_TraceT = TypeVar("_TraceT")
+
+
+@contextmanager
+def tracing_override(enabled: bool | None) -> Iterator[None]:
+    """在当前上下文内临时覆盖追踪开关；退出或异常时自动恢复。"""
+    token = _TRACING_OVERRIDE.set(enabled)
+    try:
+        yield
+    finally:
+        _TRACING_OVERRIDE.reset(token)
+
+
+def _tracing_scope(enabled: bool | None) -> AbstractContextManager[None]:
+    if enabled is False:
+        return tracing_override(False)
+    return nullcontext()
+
+
+class _TracingGuard:
+    """可重复进入/退出的追踪覆盖守卫，供流式生成器逐步维护 override。"""
+
+    def __init__(self, enabled: bool | None) -> None:
+        self._disabled = enabled is False
+        self._token: Token[bool | None] | None = None
+
+    def enter(self) -> None:
+        if self._disabled and self._token is None:
+            self._token = _TRACING_OVERRIDE.set(False)
+
+    def exit(self) -> None:
+        if self._disabled and self._token is not None:
+            token = self._token
+            self._token = None
+            _TRACING_OVERRIDE.reset(token)
+
+    def __enter__(self) -> _TracingGuard:
+        self.enter()
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self.exit()
+
+
+def _guard_generator(
+    inner: Iterator[_TraceT], enabled: bool | None
+) -> Generator[_TraceT, None, None]:
+    """驱动同步生成器：仅在内部推进步骤时启用服务级追踪覆盖，yield 期间不泄漏。"""
+    guard = _TracingGuard(enabled)
+    iterator = iter(inner)
+    guard.enter()
+    try:
+        while True:
+            try:
+                item = next(iterator)
+            except StopIteration:
+                return
+            guard.exit()
+            try:
+                yield item
+            finally:
+                guard.enter()
+    finally:
+        try:
+            close = getattr(iterator, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:  # noqa: BLE001 关闭子生成器失败不覆盖主结果
+                    pass
+        finally:
+            guard.exit()
+
+
+async def _guard_async_generator(
+    inner: AsyncIterator[_TraceT], enabled: bool | None
+) -> AsyncIterator[_TraceT]:
+    """驱动异步生成器：仅在内部推进步骤时启用服务级追踪覆盖，yield 期间不泄漏。"""
+    guard = _TracingGuard(enabled)
+    iterator = inner.__aiter__()
+    guard.enter()
+    try:
+        while True:
+            try:
+                item = await iterator.__anext__()
+            except StopAsyncIteration:
+                return
+            guard.exit()
+            try:
+                yield item
+            finally:
+                guard.enter()
+    finally:
+        try:
+            aclose = getattr(iterator, "aclose", None)
+            if callable(aclose):
+                try:
+                    await cast(Any, aclose)()
+                except (Exception, asyncio.CancelledError):
+                    pass
+        finally:
+            guard.exit()
+
+
+def _is_langfuse_callback(value: Any) -> bool:
+    callback_type: Any = None
+    try:
+        from langfuse.langchain import CallbackHandler
+
+        callback_type = CallbackHandler
+    except Exception:  # noqa: BLE001 可选追踪依赖缺失时按非 Langfuse 回调处理
+        callback_type = None
+    if callback_type is not None and isinstance(value, callback_type):
+        return True
+    value_type = type(value)
+    return (
+        value_type.__name__ == "CallbackHandler"
+        and value_type.__module__.startswith("langfuse")
+    )
 
 
 class TracingService:
@@ -42,6 +172,9 @@ class TracingService:
 
     def is_tracing_enabled(self) -> bool:
         """仅当 Langfuse 公私钥都存在且未被 LANGFUSE_TRACING_ENABLED 关闭时启用追踪。"""
+        override = _TRACING_OVERRIDE.get()
+        if override is not None:
+            return override
         if self._enabled_probe is not None:
             return self._enabled_probe()
         load_env()
@@ -167,6 +300,8 @@ class TracingService:
 
     def get_langfuse_handler(self) -> Any | None:
         """创建 Langfuse 的 LangChain 回调处理器；未配置或初始化失败时返回 None。"""
+        if _TRACING_OVERRIDE.get() is False:
+            return None
         if self._handler_factory is not None:
             return self._handler_factory()
         if not self.is_tracing_enabled():
@@ -182,10 +317,14 @@ class TracingService:
     def build_callbacks(
         self, callbacks: Sequence[Any] | None = None
     ) -> list[Any]:
-        """合并调用方传入的回调与 Langfuse 回调。"""
+        """合并调用方传入的回调与 Langfuse 回调；已有 Langfuse 回调时不重复追加。"""
         result = list(callbacks or [])
+        if any(_is_langfuse_callback(item) for item in result):
+            return result
         handler = self.get_langfuse_handler()
-        if handler is not None:
+        if handler is not None and not any(
+            item is handler or _is_langfuse_callback(item) for item in result
+        ):
             result.append(handler)
         return result
 

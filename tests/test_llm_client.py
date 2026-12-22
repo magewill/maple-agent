@@ -32,7 +32,7 @@ from maple.llm.errors import (
 from maple.llm.factory import create_builtin_provider_registry
 from maple.llm.registry import ProviderRegistry
 
-from llm_fakes import ScriptedChatModel, StructuredScriptedModel, make_ai_message
+from maple.llm.testing import ScriptedChatModel, StructuredScriptedModel, make_ai_message
 
 
 class _Person(BaseModel):

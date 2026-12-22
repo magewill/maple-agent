@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
 from langchain_core.tools import tool
 
 from maple.llm.agent import AgentService, chat_with_tools
-from maple.llm.contracts import ApprovalDecision, ChatRequest, ToolPolicy
+from maple.llm.contracts import (
+    AgentResponse,
+    ApprovalDecision,
+    ApprovalRequest,
+    ChatRequest,
+    ToolPolicy,
+)
 from maple.llm.errors import (
     LLMApprovalRequiredError,
     LLMErrorCategory,
@@ -16,7 +23,7 @@ from maple.llm.errors import (
 from maple.llm.session import InMemorySessionStore
 from maple.llm.tools.registry import ToolRegistry, declare_tool
 
-from llm_fakes import ScriptedChatModel, make_ai_message
+from maple.llm.testing import ScriptedChatModel, make_ai_message
 
 
 def _ai_call(name: str, args: dict[str, Any], call_id: str) -> Any:
@@ -457,3 +464,162 @@ def test_agent_rejects_request_system_prompt() -> None:
     service = AgentService(system_prompt="sys", llm=model)
     with pytest.raises(LLMValidationError):
         service.run(ChatRequest(prompt="x", system_prompt="other"))
+
+
+def test_approval_decision_for_pending_builds_uniform_decisions() -> None:
+    pending = [
+        ApprovalRequest(
+            tool_name="mutate", tool_call_id="c1", arguments_summary="{}"
+        ),
+        ApprovalRequest(
+            tool_name="mutate", tool_call_id="c2", arguments_summary="{}"
+        ),
+    ]
+    approved = ApprovalDecision.for_pending(pending, approve=True, reason="ignored")
+    assert [(item.tool_call_id, item.decision, item.reason) for item in approved] == [
+        ("c1", "approve", None),
+        ("c2", "approve", None),
+    ]
+    rejected = ApprovalDecision.for_pending(
+        pending, approve=False, reason="not allowed"
+    )
+    assert [(item.tool_call_id, item.decision, item.reason) for item in rejected] == [
+        ("c1", "reject", "not allowed"),
+        ("c2", "reject", "not allowed"),
+    ]
+    assert ApprovalDecision.for_pending([], approve=True) == []
+
+
+def test_decide_approve_executes_side_effect_once() -> None:
+    mutate, calls = _mutate_tool()
+    model = ScriptedChatModel(
+        responses=[
+            _ai_call("mutate", {"key": "b"}, "c1"),
+            make_ai_message("done after approve"),
+        ]
+    )
+    service = AgentService(system_prompt="sys", tools=[mutate], llm=model)
+    awaiting = service.run(ChatRequest(prompt="mutate b"), session_id="s1")
+    assert awaiting.status == "awaiting_approval"
+    resumed = service.decide("s1", awaiting, approve=True)
+    assert resumed.status == "completed"
+    assert resumed.content == "done after approve"
+    assert calls == ["b"]
+    assert resumed.tool_calls[0].status == "success"
+    assert resumed.tool_calls[0].error_category is None
+
+
+def test_decide_reject_all_for_multiple_pending_items() -> None:
+    mutate, calls = _mutate_tool()
+    model = ScriptedChatModel(
+        responses=[
+            make_ai_message(
+                "",
+                tool_calls=[
+                    {"name": "mutate", "args": {"key": "a"}, "id": "c1"},
+                    {"name": "mutate", "args": {"key": "b"}, "id": "c2"},
+                ],
+                finish_reason="tool_calls",
+            ),
+            make_ai_message("done after reject"),
+        ]
+    )
+    service = AgentService(system_prompt="sys", tools=[mutate], llm=model)
+    awaiting = service.run(ChatRequest(prompt="mutate both"), session_id="s1")
+    assert [item.tool_call_id for item in awaiting.pending_approvals] == ["c1", "c2"]
+    resumed = service.decide(
+        "s1", awaiting, approve=False, reason="bulk denied"
+    )
+    assert resumed.status == "completed"
+    assert resumed.content == "done after reject"
+    assert calls == []
+    assert [record.status for record in resumed.tool_calls] == [
+        "rejected",
+        "rejected",
+    ]
+    assert all(
+        record.error_category is LLMErrorCategory.APPROVAL
+        for record in resumed.tool_calls
+    )
+
+
+def test_decide_validation_fast_failures() -> None:
+    mutate, calls = _mutate_tool()
+    simple_model = ScriptedChatModel(responses=[make_ai_message("ok")])
+    simple_service = AgentService(system_prompt="sys", llm=simple_model)
+    completed = simple_service.run(ChatRequest(prompt="hi"))
+    with pytest.raises(LLMValidationError):
+        simple_service.decide("s1", completed, approve=True)
+
+    model = ScriptedChatModel(
+        responses=[
+            _ai_call("mutate", {"key": "a"}, "c1"),
+            make_ai_message("done"),
+        ]
+    )
+    service = AgentService(system_prompt="sys", tools=[mutate], llm=model)
+    awaiting = service.run(ChatRequest(prompt="mutate"), session_id="s1")
+    with pytest.raises(LLMValidationError):
+        service.decide("s2", awaiting, approve=True)
+    assert calls == []
+
+    empty = AgentResponse.model_construct(
+        content="",
+        status="awaiting_approval",
+        session_id="s1",
+        pending_approvals=[],
+        tool_calls=[],
+    )
+    with pytest.raises(LLMValidationError):
+        service.decide("s1", empty, approve=True)
+    assert calls == []
+
+    resumed = service.decide("s1", awaiting, approve=True)
+    assert resumed.content == "done"
+    assert calls == ["a"]
+
+
+def test_adecide_async_parity_for_approve_and_reject() -> None:
+    mutate, calls = _mutate_tool()
+
+    async def _scenario() -> tuple[AgentResponse[Any], AgentResponse[Any]]:
+        approve_model = ScriptedChatModel(
+            responses=[
+                _ai_call("mutate", {"key": "a"}, "c1"),
+                make_ai_message("async approved"),
+            ]
+        )
+        approve_service = AgentService(
+            system_prompt="sys", tools=[mutate], llm=approve_model
+        )
+        awaiting = await approve_service.arun(
+            ChatRequest(prompt="mutate a"), session_id="s1"
+        )
+        approved = await approve_service.adecide("s1", awaiting, approve=True)
+
+        reject_model = ScriptedChatModel(
+            responses=[
+                _ai_call("mutate", {"key": "b"}, "c2"),
+                make_ai_message("async rejected"),
+            ]
+        )
+        reject_service = AgentService(
+            system_prompt="sys", tools=[mutate], llm=reject_model
+        )
+        awaiting_reject = await reject_service.arun(
+            ChatRequest(prompt="mutate b"), session_id="s2"
+        )
+        rejected = await reject_service.adecide(
+            "s2", awaiting_reject, approve=False, reason="no"
+        )
+        return approved, rejected
+
+    approved, rejected = asyncio.run(_scenario())
+    assert approved.status == "completed"
+    assert approved.content == "async approved"
+    assert calls == ["a"]
+    assert approved.tool_calls[0].status == "success"
+    assert rejected.status == "completed"
+    assert rejected.content == "async rejected"
+    assert rejected.tool_calls[0].status == "rejected"
+    assert rejected.tool_calls[0].error_category is LLMErrorCategory.APPROVAL

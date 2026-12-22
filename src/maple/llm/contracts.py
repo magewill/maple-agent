@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from enum import StrEnum
 from typing import Any, Generic, Literal, TypeVar
 
@@ -264,6 +265,26 @@ class ApprovalDecision(BaseModel):
     decision: ApprovalDecisionType = Field(description="批准或拒绝")
     reason: str | None = Field(default=None, description="拒绝原因（可选）")
 
+    @classmethod
+    def for_pending(
+        cls,
+        pending_approvals: Sequence[ApprovalRequest],
+        *,
+        approve: bool,
+        reason: str | None = None,
+    ) -> list[ApprovalDecision]:
+        """为全部待审批项生成统一批准或拒绝决定。"""
+        decision: ApprovalDecisionType = "approve" if approve else "reject"
+        decision_reason = None if approve else reason
+        return [
+            cls(
+                tool_call_id=item.tool_call_id,
+                decision=decision,
+                reason=decision_reason,
+            )
+            for item in pending_approvals
+        ]
+
 
 AgentRunStatus = Literal["completed", "awaiting_approval"]
 
@@ -400,6 +421,38 @@ AgentStreamEvent = (
     | ApprovalRequiredEvent
     | AgentCompletedEvent
 )
+
+
+class AgentConformanceCheckResult(BaseModel):
+    """Agent 能力一致性检查单项结果。"""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str = Field(min_length=1, description="检查项名称")
+    passed: bool = Field(description="是否通过")
+    message: str = Field(min_length=1, description="通过说明或失败原因")
+
+
+class AgentConformanceReport(BaseModel):
+    """Agent 能力一致性检查报告。"""
+
+    model_config = ConfigDict(frozen=True)
+
+    model: str | None = Field(default=None, description="模型名称")
+    provider: str | None = Field(default=None, description="提供方标识")
+    results: list[AgentConformanceCheckResult] = Field(
+        default_factory=list, description="按执行顺序排列的检查结果"
+    )
+
+    @property
+    def passed(self) -> bool:
+        """是否全部检查通过。"""
+        return bool(self.results) and all(result.passed for result in self.results)
+
+    @property
+    def failed_names(self) -> list[str]:
+        """未通过的检查项名称。"""
+        return [result.name for result in self.results if not result.passed]
 
 
 class ProviderConformanceCheckResult(BaseModel):

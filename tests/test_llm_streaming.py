@@ -28,7 +28,7 @@ from maple.llm.errors import (
 )
 from maple.llm.tools.registry import declare_tool
 
-from llm_fakes import ScriptedChatModel, make_ai_message
+from maple.llm.testing import ScriptedChatModel, make_ai_message
 
 
 @tool

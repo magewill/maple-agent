@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from typing import Any
 
 import pytest
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from maple.llm.agent import AgentService
-from maple.llm.client import chat, chat_structured, stream_chat
+from maple.llm.client import LLMClient, chat, chat_structured, stream_chat
 from maple.llm.contracts import (
     ApprovalDecision,
     ChatRequest,
@@ -34,9 +36,10 @@ from maple.llm.tracing import (
     trace_content_output,
     trace_messages_payload,
     trace_structured_payload,
+    tracing_override,
 )
 
-from llm_fakes import ScriptedChatModel, StructuredScriptedModel, make_ai_message
+from maple.llm.testing import ScriptedChatModel, StructuredScriptedModel, make_ai_message
 
 
 class _Person(BaseModel):
@@ -564,3 +567,282 @@ def test_approval_validation_failure_creates_resume_span(
         service.resume("s1", [])
     assert len(records) == count_before + 1
     assert records[-1]["name"] == "agent.resume"
+
+
+class _RecordingCallback(BaseCallbackHandler):
+    def __init__(self) -> None:
+        self.starts = 0
+
+    def on_chat_model_start(self, serialized: Any, messages: Any, **kwargs: Any) -> None:
+        _ = (serialized, messages, kwargs)
+        self.starts += 1
+
+
+def test_tracing_override_restores_on_exit_exception_and_nesting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
+    assert is_tracing_enabled() is True
+    with tracing_override(False):
+        assert is_tracing_enabled() is False
+        with tracing_override(None):
+            assert is_tracing_enabled() is True
+        assert is_tracing_enabled() is False
+    assert is_tracing_enabled() is True
+    with pytest.raises(RuntimeError):
+        with tracing_override(False):
+            assert is_tracing_enabled() is False
+            raise RuntimeError("boom")
+    assert is_tracing_enabled() is True
+    with tracing_override(True):
+        assert is_tracing_enabled() is True
+
+
+def test_enable_tracing_false_disables_client_spans_and_preserves_custom_callbacks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import maple.llm.client as client_module
+
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
+    fake_client = _FakeClient()
+    monkeypatch.setattr("langfuse.get_client", lambda: fake_client)
+    sentinel = object()
+    monkeypatch.setattr("maple.llm.tracing.get_langfuse_handler", lambda: sentinel)
+    captured: list[list[Any]] = []
+    original_build = client_module.build_callbacks
+
+    def _spy(callbacks: Sequence[Any] | None = None) -> list[Any]:
+        result = original_build(callbacks)
+        captured.append(result)
+        return result
+
+    monkeypatch.setattr(client_module, "build_callbacks", _spy)
+    custom = _RecordingCallback()
+    model = ScriptedChatModel(responses=[make_ai_message("ok")])
+    client = LLMClient(llm=model, callbacks=[custom], enable_tracing=False)
+    response = client.chat(ChatRequest(prompt="hi"))
+    assert response.content == "ok"
+    assert fake_client.calls == []
+    assert captured and captured[-1] == [custom]
+    assert custom.starts >= 1
+
+
+def test_enable_tracing_none_and_true_follow_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import maple.llm.tracing as tracing_module
+
+    fake_client = _FakeClient()
+    monkeypatch.setattr("langfuse.get_client", lambda: fake_client)
+    model = ScriptedChatModel(responses=[make_ai_message("ok")])
+    client_none = LLMClient(llm=model, enable_tracing=None)
+    client_none.chat(ChatRequest(prompt="hi"))
+    assert fake_client.calls == []
+
+    original_handler = tracing_module.get_langfuse_handler
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
+    monkeypatch.setattr(
+        tracing_module, "get_langfuse_handler", lambda: _RecordingCallback()
+    )
+    model2 = ScriptedChatModel(responses=[make_ai_message("ok")])
+    client_none2 = LLMClient(llm=model2, enable_tracing=None)
+    client_none2.chat(ChatRequest(prompt="hi"))
+    assert len(fake_client.calls) == 1
+
+    monkeypatch.setattr(tracing_module, "get_langfuse_handler", original_handler)
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
+    fake_client2 = _FakeClient()
+    monkeypatch.setattr("langfuse.get_client", lambda: fake_client2)
+    model3 = ScriptedChatModel(responses=[make_ai_message("ok")])
+    client_true = LLMClient(llm=model3, enable_tracing=True)
+    client_true.chat(ChatRequest(prompt="hi"))
+    assert fake_client2.calls == []
+
+
+def test_stream_enable_tracing_false_does_not_leak_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
+    fake_client = _FakeClient()
+    monkeypatch.setattr("langfuse.get_client", lambda: fake_client)
+    monkeypatch.setattr("maple.llm.tracing.get_langfuse_handler", lambda: object())
+    model = ScriptedChatModel(
+        responses=[make_ai_message("streaming body")], stream_chunk_size=2
+    )
+    client = LLMClient(llm=model, enable_tracing=False)
+    generator: Any = client.stream_chat(ChatRequest(prompt="hi"))
+    first = next(generator)
+    try:
+        assert is_tracing_enabled() is True
+        rest = list(generator)
+    finally:
+        generator.close()
+    assert first is not None and rest
+    assert fake_client.calls == []
+
+
+def test_astream_enable_tracing_false_task_isolation_and_no_leak(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
+    fake_client = _FakeClient()
+    monkeypatch.setattr("langfuse.get_client", lambda: fake_client)
+    monkeypatch.setattr("maple.llm.tracing.get_langfuse_handler", lambda: object())
+
+    async def _scenario() -> tuple[Any, list[Any], bool, bool]:
+        model = ScriptedChatModel(
+            responses=[make_ai_message("async stream body")], stream_chunk_size=2
+        )
+        client = LLMClient(llm=model, enable_tracing=False)
+        generator = client.astream_chat(ChatRequest(prompt="hi"))
+        first = await generator.__anext__()
+        assert is_tracing_enabled() is True
+        rest = [event async for event in generator]
+
+        async def _disabled_worker() -> bool:
+            with tracing_override(False):
+                await asyncio.sleep(0.02)
+                return is_tracing_enabled()
+
+        async def _enabled_worker() -> bool:
+            await asyncio.sleep(0.01)
+            return is_tracing_enabled()
+
+        disabled_result, enabled_result = await asyncio.gather(
+            _disabled_worker(), _enabled_worker()
+        )
+        return first, rest, disabled_result, enabled_result
+
+    first, rest, disabled_result, enabled_result = asyncio.run(_scenario())
+    assert first is not None and rest
+    assert disabled_result is False
+    assert enabled_result is True
+    assert fake_client.calls == []
+
+
+def test_agent_enable_tracing_false_disables_spans_but_executes_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
+    fake_client = _FakeClient()
+    monkeypatch.setattr("langfuse.get_client", lambda: fake_client)
+    monkeypatch.setattr("maple.llm.tracing.get_langfuse_handler", lambda: object())
+    model = ScriptedChatModel(
+        responses=[
+            make_ai_message(
+                "",
+                tool_calls=[
+                    {"name": "lookup", "args": {"key": "a"}, "id": "c1"}
+                ],
+                finish_reason="tool_calls",
+            ),
+            make_ai_message("done"),
+        ]
+    )
+    service = AgentService(
+        system_prompt="sys",
+        tools=[lookup],
+        llm=model,
+        enable_tracing=False,
+    )
+    response = service.run(ChatRequest(prompt="hi"), session_id="s1")
+    assert response.content == "done"
+    assert response.tool_calls[0].status == "success"
+    assert fake_client.calls == []
+
+
+def test_agent_stream_enable_tracing_false_no_leak_and_no_spans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
+    fake_client = _FakeClient()
+    monkeypatch.setattr("langfuse.get_client", lambda: fake_client)
+    monkeypatch.setattr("maple.llm.tracing.get_langfuse_handler", lambda: object())
+    model = ScriptedChatModel(
+        responses=[
+            make_ai_message(
+                "",
+                tool_calls=[
+                    {"name": "lookup", "args": {"key": "a"}, "id": "c1"}
+                ],
+                finish_reason="tool_calls",
+            ),
+            make_ai_message("stream done"),
+        ],
+        stream_chunk_size=2,
+    )
+    service = AgentService(
+        system_prompt="sys",
+        tools=[lookup],
+        llm=model,
+        enable_tracing=False,
+    )
+    generator: Any = service.stream(ChatRequest(prompt="hi"))
+    first = next(generator)
+    try:
+        assert is_tracing_enabled() is True
+        rest = list(generator)
+    finally:
+        generator.close()
+    assert first is not None and rest
+    assert fake_client.calls == []
+
+
+def test_agent_astream_enable_tracing_false_no_leak_and_no_spans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
+    fake_client = _FakeClient()
+    monkeypatch.setattr("langfuse.get_client", lambda: fake_client)
+    monkeypatch.setattr("maple.llm.tracing.get_langfuse_handler", lambda: object())
+
+    async def _scenario() -> tuple[Any, list[Any]]:
+        model = ScriptedChatModel(
+            responses=[make_ai_message("async agent stream")],
+            stream_chunk_size=2,
+        )
+        service = AgentService(
+            system_prompt="sys",
+            llm=model,
+            enable_tracing=False,
+        )
+        generator = service.astream(ChatRequest(prompt="hi"))
+        first = await generator.__anext__()
+        assert is_tracing_enabled() is True
+        rest = [event async for event in generator]
+        return first, rest
+
+    first, rest = asyncio.run(_scenario())
+    assert first is not None and rest
+    assert fake_client.calls == []
+
+
+def test_build_callbacks_deduplicates_langfuse_callbacks(    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sentinel = object()
+    monkeypatch.setattr("maple.llm.tracing.get_langfuse_handler", lambda: sentinel)
+    custom = object()
+    assert build_callbacks([custom, sentinel]) == [custom, sentinel]
+    assert build_callbacks([custom]) == [custom, sentinel]
+
+    class _FakeCallbackHandler:
+        pass
+
+    _FakeCallbackHandler.__name__ = "CallbackHandler"
+    _FakeCallbackHandler.__module__ = "langfuse.langchain"
+    existing = _FakeCallbackHandler()
+    assert build_callbacks([custom, existing]) == [custom, existing]
+    assert build_callbacks([custom, existing, sentinel]) == [
+        custom,
+        existing,
+        sentinel,
+    ]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import math
 import threading
 import time
@@ -447,10 +448,11 @@ class ToolRegistry:
             )
         outcome: dict[str, object] = {}
         done = threading.Event()
+        context = contextvars.copy_context()
 
         def _target() -> None:
             try:
-                outcome["value"] = call()
+                outcome["value"] = context.run(call)
             except BaseException as exc:  # noqa: BLE001 工作线程捕获后交回主线程处理
                 outcome["error"] = exc
             finally:

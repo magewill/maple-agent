@@ -78,6 +78,9 @@ from .registry import ProviderRegistry
 from .session import InMemorySessionStore, SessionStore
 from .tools.registry import ToolRegistry
 from .tracing import (
+    _guard_async_generator,
+    _guard_generator,
+    _tracing_scope,
     build_callbacks,
     trace,
     trace_content_output,
@@ -277,6 +280,7 @@ class AgentService:
         session_store: SessionStore | None = None,
         tool_policy: ToolPolicy | None = None,
         tool_timeout_seconds: float | None = None,
+        enable_tracing: bool | None = None,
     ) -> None:
         if not system_prompt.strip():
             raise LLMValidationError("system_prompt 不能为空")
@@ -385,6 +389,7 @@ class AgentService:
         self._session_lock = threading.RLock()
         self._active_sessions: set[str] = set()
         self._pending_runs: dict[str, _PendingRun] = {}
+        self._enable_tracing = enable_tracing
 
     def _approval_interrupt_on(self) -> dict[str, Any]:
         interrupt_on: dict[str, Any] = {}
@@ -510,6 +515,12 @@ class AgentService:
     def _run_locked(
         self, request: ChatRequest, session_id: str | None
     ) -> AgentResponse[Any]:
+        with _tracing_scope(self._enable_tracing):
+            return self._run_locked_impl(request, session_id)
+
+    def _run_locked_impl(
+        self, request: ChatRequest, session_id: str | None
+    ) -> AgentResponse[Any]:
         input_messages = self._prepare_input_messages(request, session_id)
         agent, tool_middleware = self._compile_agent()
         config = self._build_config(self._new_thread_id())
@@ -561,6 +572,12 @@ class AgentService:
             )
 
     async def _arun_locked(
+        self, request: ChatRequest, session_id: str | None
+    ) -> AgentResponse[Any]:
+        with _tracing_scope(self._enable_tracing):
+            return await self._arun_locked_impl(request, session_id)
+
+    async def _arun_locked_impl(
         self, request: ChatRequest, session_id: str | None
     ) -> AgentResponse[Any]:
         input_messages = self._prepare_input_messages(request, session_id)
@@ -715,7 +732,10 @@ class AgentService:
                 self._active_sessions.add(normalized_session)
         released = False
         try:
-            for event in self._stream_locked(request, normalized_session):
+            for event in _guard_generator(
+                self._stream_locked(request, normalized_session),
+                self._enable_tracing,
+            ):
                 if normalized_session is not None and isinstance(
                     event, (AgentCompletedEvent, ApprovalRequiredEvent)
                 ):
@@ -747,7 +767,10 @@ class AgentService:
                 self._active_sessions.add(normalized_session)
         released = False
         try:
-            async for event in self._astream_locked(request, normalized_session):
+            async for event in _guard_async_generator(
+                self._astream_locked(request, normalized_session),
+                self._enable_tracing,
+            ):
                 if normalized_session is not None and isinstance(
                     event, (AgentCompletedEvent, ApprovalRequiredEvent)
                 ):
@@ -1068,6 +1091,59 @@ class AgentService:
             else:
                 yield AgentCompletedEvent(response=response)
 
+    @staticmethod
+    def _decisions_for_response(
+        session_id: str,
+        response: AgentResponse[Any],
+        *,
+        approve: bool,
+        reason: str | None,
+    ) -> list[ApprovalDecision]:
+        if response.status != "awaiting_approval" or not response.pending_approvals:
+            raise LLMValidationError(
+                "响应不包含待审批项，无法生成审批决定",
+                context={"session_id": session_id},
+            )
+        response_session = (response.session_id or "").strip()
+        if response_session and response_session != session_id.strip():
+            raise LLMValidationError(
+                "session_id 与待审批响应不一致",
+                context={"session_id": session_id},
+            )
+        return ApprovalDecision.for_pending(
+            response.pending_approvals,
+            approve=approve,
+            reason=reason,
+        )
+
+    def decide(
+        self,
+        session_id: str,
+        response: AgentResponse[Any],
+        *,
+        approve: bool,
+        reason: str | None = None,
+    ) -> AgentResponse[Any]:
+        """按统一批准/拒绝决定恢复等待审批的会话。"""
+        decisions = self._decisions_for_response(
+            session_id, response, approve=approve, reason=reason
+        )
+        return self.resume(session_id, decisions)
+
+    async def adecide(
+        self,
+        session_id: str,
+        response: AgentResponse[Any],
+        *,
+        approve: bool,
+        reason: str | None = None,
+    ) -> AgentResponse[Any]:
+        """异步按统一批准/拒绝决定恢复等待审批的会话。"""
+        decisions = self._decisions_for_response(
+            session_id, response, approve=approve, reason=reason
+        )
+        return await self.aresume(session_id, decisions)
+
     def resume(
         self, session_id: str, decisions: Sequence[ApprovalDecision]
     ) -> AgentResponse[Any]:
@@ -1165,6 +1241,15 @@ class AgentService:
         session_id: str,
         decisions: Sequence[ApprovalDecision],
     ) -> AgentResponse[Any]:
+        with _tracing_scope(self._enable_tracing):
+            return self._resume_locked_impl(pending, session_id, decisions)
+
+    def _resume_locked_impl(
+        self,
+        pending: _PendingRun,
+        session_id: str,
+        decisions: Sequence[ApprovalDecision],
+    ) -> AgentResponse[Any]:
         decision_items = list(decisions)
         requested_approved = sum(
             1 for item in decision_items if item.decision == "approve"
@@ -1227,6 +1312,15 @@ class AgentService:
             )
 
     async def _aresume_locked(
+        self,
+        pending: _PendingRun,
+        session_id: str,
+        decisions: Sequence[ApprovalDecision],
+    ) -> AgentResponse[Any]:
+        with _tracing_scope(self._enable_tracing):
+            return await self._aresume_locked_impl(pending, session_id, decisions)
+
+    async def _aresume_locked_impl(
         self,
         pending: _PendingRun,
         session_id: str,
@@ -1517,6 +1611,8 @@ def chat_with_tools(
     llm: BaseChatModel | None = None,
     callbacks: Sequence[BaseCallbackHandler] | None = None,
     max_iterations: int = DEFAULT_MAX_ITERATIONS,
+    *,
+    enable_tracing: bool | None = None,
 ) -> ChatResponse:
     """既有兼容入口：委托 AgentService 执行单次无状态 Agent 运行。"""
     service = AgentService(
@@ -1525,8 +1621,9 @@ def chat_with_tools(
         llm=llm,
         callbacks=callbacks,
         max_iterations=max_iterations,
+        enable_tracing=enable_tracing,
     )
-    with trace(
+    with _tracing_scope(enable_tracing), trace(
         "chat_with_tools",
         input={
             "message_count": len(request.history) + 1,

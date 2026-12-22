@@ -47,7 +47,7 @@ from maple.llm.mcp.provider import (
 from maple.llm.session import InMemorySessionStore
 from maple.llm.tools.registry import ToolRegistry
 
-from llm_fakes import ScriptedChatModel, make_ai_message
+from maple.llm.testing import ScriptedChatModel, make_ai_message
 
 
 def _detect_fastmcp() -> tuple[bool, str]:

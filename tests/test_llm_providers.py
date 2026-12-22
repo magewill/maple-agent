@@ -243,7 +243,7 @@ def test_custom_partial_provider_registration_and_capability_rejection() -> None
     from maple.llm.errors import LLMUnsupportedCapabilityError
     from maple.llm.tools.registry import declare_tool
 
-    from llm_fakes import ScriptedChatModel, make_ai_message
+    from maple.llm.testing import ScriptedChatModel, make_ai_message
 
     class _StructuredResult(BaseModel):
         value: str
@@ -400,7 +400,7 @@ def test_timeout_capability_is_enforced_for_capabilities_and_registry() -> None:
     from maple.llm.contracts import ChatRequest
     from maple.llm.errors import LLMUnsupportedCapabilityError
 
-    from llm_fakes import ScriptedChatModel, make_ai_message
+    from maple.llm.testing import ScriptedChatModel, make_ai_message
 
     caps = ProviderCapabilities(
         provider_id="notimeout",

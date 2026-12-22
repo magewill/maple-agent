@@ -13,3 +13,4 @@
 | CR-20261222-200420 | task | applied | src/maple/llm/client.py、tests/test_llm_client.py、README.md、docs/llm开发手册.md、contracts、pyproject.toml、uv.lock | 将模型调用客户端重构为 OOP 服务类 LLMClient（0.5.0） | 2026-12-22 |
 | CR-20261222-201712 | task | applied | src/maple/llm/{config,factory,tracing,conformance}.py、src/maple/rag/{config,factory,negotiation,fusion,conformance}.py、tests、docs、contracts、pyproject.toml、uv.lock | 将其余核心模块重构为 OOP 服务类（0.6.0） | 2026-12-22 |
 | CR-20261222-210935 | bugfix | applied | src/maple/llm/{client,config,factory,tracing}.py、src/maple/rag/{config,factory,fusion}.py、tests、README.md、pyproject.toml、uv.lock | 修复 OOP 重构审查发现的问题（0.6.1） | 2026-12-22 |
+| CR-20261222-224500 | task | applied | src/maple/llm/{testing,contracts,agent,tracing,client,agent_conformance}.py、src/maple/llm/tools/registry.py、tests、tests/llm_fakes.py（删除）、README/docs、pyproject.toml、uv.lock、specs | 沉淀测试替身、审批便捷 API、细粒度追踪与 Agent 验证器（0.7.0） | 2026-12-22 |
