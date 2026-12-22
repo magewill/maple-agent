@@ -22,13 +22,13 @@
 
 **Target Platform**: Python 3.12 跨平台（Windows / Linux / macOS），不依赖平台特性。
 
-**Project Type**: 单项目 Python 库/CLI（`src/` 布局，入口 `maple = "maple.main:main"` 保持不变）。
+**Project Type**: 单项目 Python 库（`src/` 布局，顶层命名空间 `maple`，不提供 CLI 入口）。
 
 **Performance Goals**: 全量离线测试（恢复的 RAG 基线 + 新增 LLM/Agent 测试）在 60 秒内完成（SC-009）；取消后 1 秒内停止后续输出与工具执行并释放资源（SC-007）；流式按增量事件交付且聚合结果与非流式一致；配置加载、能力校验与参数校验不引入额外网络 I/O。
 
 **Constraints**: 不新增依赖；既有公开调用方式（`chat`、`chat_structured`、`chat_with_tools`）、既有导出符号与示例入口保持可运行与语义兼容；新增环境变量覆盖超时、默认迭代上限、历史保留上限、工具超时与追踪内容开关，缺失必填项快速失败并报变量名，错误/日志/追踪不出现密钥；Gemini 在配置加载或模型创建阶段明确拒绝并列出可用提供方，不新增集成依赖；副作用工具审批采用中断-恢复且不提供并行同步回调 API；未声明副作用的工具默认按潜在副作用处理；会话历史有界并保持当前轮输入及工具调用与结果配对；全部模型/Agent/工具/审批操作经既有追踪抽象上报，无凭据时退化空操作；`src/maple/rag` 行为与既有追踪函数签名保持兼容。
 
-**Scale/Scope**: 修改 `src/maple/llm` 现有模块（`contracts.py`、`config.py`、`factory.py`、`client.py`、`agent.py`、`messages.py`、`tracing.py`、`tools/registry.py`、`tools/weather.py`、`tools/order.py`、`tools/after_sales.py`、`__init__.py`、`tools/__init__.py`），新增 `errors.py`、`provider.py`、`registry.py`、`conformance.py`、`session.py`、`providers/` 包与 `providers/{__init__,openai,gemini}.py`；更新 `src/maple/main.py` 演示审批恢复流程；新增 `tests/`（恢复 8 个 RAG 测试文件 + 约 12 个 LLM/Agent 测试文件）与 `docs/`（`README.md`、`llm开发手册.md`、`rag开发手册.md`），同步 `README.md`。不修改 `src/maple/rag/` 实现、`pyproject.toml` 依赖、`uv.lock` 与宪法正文。
+**Scale/Scope**: 修改 `src/maple/llm` 现有模块（`contracts.py`、`config.py`、`factory.py`、`client.py`、`agent.py`、`messages.py`、`tracing.py`、`tools/registry.py`、`__init__.py`、`tools/__init__.py`），新增 `errors.py`、`provider.py`、`registry.py`、`conformance.py`、`session.py`、`providers/` 包与 `providers/{__init__,openai,gemini}.py`；新增 `tests/`（恢复 8 个 RAG 测试文件 + 约 12 个 LLM/Agent 测试文件）与 `docs/`（`README.md`、`llm开发手册.md`、`rag开发手册.md`），同步 `README.md`。0.3.0 已移除演示入口 `src/maple/main.py` 与示例业务工具；不修改 `src/maple/rag/` 实现、`pyproject.toml` 依赖、`uv.lock` 与宪法正文。
 
 ## Constitution Check
 
@@ -48,7 +48,7 @@
 | X. 统一错误与结果语义 | PASS | `src/maple/llm/errors.py` 定义 `LLMError` 基类、`LLMErrorCategory` 与 `retryable`，覆盖配置/依赖/认证/限流/超时/连接/服务端/内容策略/结构化输出/能力不支持/校验/工具/Agent 上限/取消/会话/追踪等失败类别；提供方 SDK 异常在适配器边界翻译并保留原因链；工具失败转为结构化 `ToolResult`/错误 `ToolMessage` 并脱敏；失败不以空结果伪装；工具输出/检索内容按不可信数据处理。 |
 | XI. 运行时、上下文与安全纪律 | PASS | 会话存储/提供方注册表显式注入而非模块级可变状态；模型与工具调用具备显式超时，重试不引入自动重试（OpenAI 客户端 `max_retries=0`），Agent 循环受 `max_iterations` 约束，历史受保留上限约束；异步路径使用原生异步或 `to_thread`，取消与超时释放资源；追踪记录安全元数据；日志使用 `logging`，库模块不 `print`；不记录密钥/Raw PII/完整敏感文本。 |
 | XII. 命名、文档与仓库稳定 (NON-NEGOTIABLE) | PASS | 命名遵循 `*Settings`/`*Request`/`*Response`/`*Result`/`*Record`/`*Info`/`*Capabilities`/`*Service`/`*Registry`/`*Error` 约定；不新增 `utils.py`/`helpers.py`；不新增顶层目录（恢复固定骨架中的 `tests/` 与 `docs/`）；交付 `docs/llm开发手册.md`、`docs/rag开发手册.md`、`docs/README.md` 并同步 `README.md` 能力/配置/入口章节；变更按 spec-layout 登记 CR 与 history。 |
-| 技术栈与交付约束 | PASS | Python 3.12；不新增依赖；继续以 `uv` 为唯一依赖/构建工作流；`pyproject.toml` 与 `uv.lock` 不修改；入口 `maple = "maple.main:main"` 保持。 |
+| 技术栈与交付约束 | PASS | Python 3.12；不新增依赖；继续以 `uv` 为唯一依赖/构建工作流；`pyproject.toml` 与 `uv.lock` 依赖不变；仅作为库发布，不提供 CLI 入口。 |
 | Additional Constraints §1–§8 | PASS | 基线版本不变；依赖单源不变；无新依赖故无新依赖论证/许可证/CVE 变更；提供方能力如实声明且不支持项登记手册；工具输入 Pydantic 校验、副作用显式声明与最小权限；结论标明覆盖边界；第三方语义已通过本地最小探针验证并记录在 `research.md`（`create_agent` 参数、中间件、`response_format`、中断恢复、流式模式、消息序列化、异常传播与超时配置）。 |
 | 开发工作流与质量门禁 | PASS | 全部新增核心逻辑配离线单测，覆盖工具/配置/契约/提供方/客户端/Agent/会话/流式/追踪；测试使用假模型与测试替身，不依赖网络/真实服务/`.env`；恢复既有 RAG 测试基线并在每次实现后全量重跑；对 Agent 循环、配置装配、工厂/注册表、追踪回调用真实执行路径（假模型 + 真实 `create_agent`）验证；执行 `uv run pyright` 与 `uv run pytest` 并记录结果。 |
 
@@ -99,14 +99,9 @@ src/
 │   ├── messages.py                      # 扩展：系统提示转换、用量/结束原因/工具记录提取、历史裁剪
 │   ├── session.py                       # 新增：SessionStore 协议、SessionState 与 InMemorySessionStore
 │   ├── tools/
-│   │   ├── __init__.py                  # 仅聚合导出
-│   │   ├── registry.py                  # 扩展：ToolDeclaration/ToolPolicy、超时、脱敏、策略、追踪、声明辅助
-│   │   ├── weather.py                   # 标注只读副作用声明
-│   │   ├── order.py                     # 标注只读副作用声明
-│   │   └── after_sales.py               # 查询标注只读、售后申请标注副作用
+│   │   ├── __init__.py                  # 仅聚合安全边界主入口
+│   │   └── registry.py                  # 扩展：ToolDeclaration/ToolPolicy、超时、脱敏、策略、追踪、声明辅助
 │   └── tracing.py                       # 扩展：安全元数据、状态/错误标记、内容开关与脱敏、降级
-├── maple/
-│   └── main.py                          # 更新：AgentService 审批恢复演示，退出前刷新追踪
 └── rag/                                 # 保持不变（行为与测试基线兼容）
 
 tests/
@@ -127,7 +122,7 @@ tests/
 ├── test_llm_messages.py                 # 新增：消息转换、用量/记录提取、会话历史裁剪配对
 ├── test_llm_agent.py                    # 新增：多轮会话、工具记录、结构化、迭代上限、隔离
 ├── test_llm_approval.py                 # 新增：副作用审批中断-恢复、拒绝、重复恢复与并发
-├── test_llm_tools.py                    # 新增：声明/策略/超时/脱敏/参数校验/演示工具兼容
+├── test_llm_tools.py                    # 新增：声明/策略/超时/脱敏/参数校验/自定义工具兼容
 ├── test_llm_tracing.py                  # 新增：追踪元数据、状态、内容策略、降级与鉴权失败
 └── test_llm_compat.py                   # 新增：既有公开入口/示例流程兼容验证
 

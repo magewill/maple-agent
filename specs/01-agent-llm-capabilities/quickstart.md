@@ -45,7 +45,7 @@ uv run pytest tests/test_llm_*.py -q
 - 消息与裁剪：`test_llm_messages.py`（消息转换、序列化往返、用量仅聚合本次新消息、工具调用记录提取、历史裁剪保持当前轮与工具配对完整）。
 - Agent 与会话：`test_llm_agent.py`（真实 `create_agent` + 假模型：多轮上下文延续、不同会话隔离、无会话标识无状态兼容、工具记录顺序/成功失败、结构化输出、迭代上限后会话仍可用、并发同会话拒绝、会话存储可替换）。
 - 审批：`test_llm_approval.py`（副作用/未声明副作用工具中断返回待审批项（含工具名、调用标识、参数摘要）、批准后仅执行一次、拒绝不执行且记录 `rejected`、重复/未知审批决定报错且不重复执行、再次命中新副作用工具可再次中断）。
-- 工具：`test_llm_tools.py`（只读/副作用/未声明声明语义、策略允许/拒绝/范围不足、未知/重复工具类型化错误、同步/异步超时、异常脱敏且不含内部路径/密钥、非法参数错误结果、多工具调用配对、演示工具声明与兼容）。
+- 工具：`test_llm_tools.py`（只读/副作用/未声明声明语义、策略允许/拒绝/范围不足、未知/重复工具类型化错误、同步/异步超时、异常脱敏且不含内部路径/密钥、非法参数错误结果与多工具调用配对）。
 - 流式：`test_llm_streaming.py`（对话增量顺序与聚合结果一致、Agent 文本/工具开始/工具结果/完成事件、待审批事件、不支持流式提前拒绝、取消后停止输出与清理、异步流与同步流语义一致）。
 - 追踪：`test_llm_tracing.py`（模型/Agent/工具/审批 span 的安全元数据、失败/超时/取消/等待审批状态与错误类别、无凭据空操作降级、`LLM_TRACE_CONTENT` 默认不记录正文、开启后脱敏密钥、`check_tracing_auth` 失败类型化且脱敏）。
 - 兼容：`test_llm_compat.py`（既有公开导出与 `chat`/`chat_structured`/`chat_with_tools` 调用方式可用、`chat_with_tools` 遇待审批抛 `LLMApprovalRequiredError`、示例入口流程可运行）。
@@ -78,11 +78,11 @@ uv run pytest
 
 1. **提供方切换与拒绝（US1/US6）**：用 `LLM_PROVIDER=openai` + 假提供方替身完成一次 `chat`；将 `LLM_PROVIDER` 设为 `gemini`，确认 `create_llm` / 能力解析在触达外部服务前抛出 `LLMUnsupportedProviderError`，消息包含可用提供方 `openai` 与不支持原因、不含密钥；对仅声明部分能力的替身提供方请求未声明能力，确认抛 `LLMUnsupportedCapabilityError`。
 2. **多轮会话与工具记录（US2）**：用同一 `AgentService` 与 `session_id` 连续运行两轮（真实 `create_agent` + 假模型）；确认第二轮历史包含第一轮消息与工具结果，另一 `session_id` 无串话；响应含有序 `tool_calls` 与 `usage`；配置 `response_model` 时 `structured_output` 为预期 Pydantic 实例；历史超过 `LLM_HISTORY_MAX_MESSAGES` 后检查 `session_store.load(session_id).messages` 长度受限且无孤立工具消息。
-3. **副作用审批中断-恢复（US2/US3）**：用带只读与副作用声明的演示工具构造注册表；运行触发副作用工具，确认 `status="awaiting_approval"`、`pending_approvals` 含工具名/调用标识/参数摘要；携带 `ApprovalDecision(tool_call_id=..., decision="reject")` 恢复，确认工具未执行且记录为 `rejected` 并得到最终回复；再次运行并批准，确认工具执行次数恰为 1；对已完成会话重复恢复，确认抛 `LLMSessionError` 且工具不再次执行。
+3. **副作用审批中断-恢复（US2/US3）**：用带只读与副作用声明的测试工具构造注册表；运行触发副作用工具，确认 `status="awaiting_approval"`、`pending_approvals` 含工具名/调用标识/参数摘要；携带 `ApprovalDecision(tool_call_id=..., decision="reject")` 恢复，确认工具未执行且记录为 `rejected` 并得到最终回复；再次运行并批准，确认工具执行次数恰为 1；对已完成会话重复恢复，确认抛 `LLMSessionError` 且工具不再次执行。
 4. **工具安全边界（US3）**：注册抛含内部路径/密钥异常的工具与超时工具，确认 `ToolRegistry.invoke` 返回 `ToolResult(is_error=True)` 且 `error_category` 为 `tool`/`timeout`，输出与追踪中不含敏感文本；未声明副作用的工具不直接执行（进入审批）；显式只读工具可直接执行；策略拒绝工具直接调用抛 `LLMToolPermissionError`。
 5. **流式与异步（US4）**：用支持增量块与异步方法的假模型运行 `stream_chat`/`stream_agent`，确认事件顺序为文本增量 / 工具开始 / 工具结果 / 完成（或审批暂停时为待审批事件），聚合结果与服务层一致；不支持流式的提供方替身在输出任何事件前抛 `LLMUnsupportedCapabilityError`；取消异步任务或关闭生成器后确认后续不再产生事件且追踪标记取消状态。
 6. **可观测性（US5）**：在无 Langfuse 凭据环境运行全部能力，确认空操作降级；使用测试替身追踪/捕获记录确认成功、失败、等待审批、工具调用均产生包含操作类型、状态、错误类别/可重试、耗时与适用标识的记录；默认 `LLM_TRACE_CONTENT=false` 时记录不含消息正文，开启为 `true` 后密钥值被脱敏屏蔽。
-7. **兼容与示例（US7）**：以 `ChatRequest(prompt="...", history=[...])` 调用既有 `chat`/`chat_structured`/`chat_with_tools`（只读工具）确认工作；确认 `maple = "maple.main:main"` 入口在假模型/无真实凭据场景下按预期快速失败或完成审批恢复演示（不新增真实网络调用）；核对 `docs/llm开发手册.md` 配置表、错误表、不支持能力表与实现一致。
+7. **兼容与示例（US7）**：以 `ChatRequest(prompt="...", history=[...])` 调用既有 `chat`/`chat_structured`/`chat_with_tools`（只读测试工具）确认工作；核对 `docs/llm开发手册.md` 配置表、错误表、不支持能力表与实现一致；框架不提供演示入口或内置业务工具。
 
 ### 7. 检查文档与规格维护规则
 

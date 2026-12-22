@@ -1,24 +1,31 @@
 <!--
 Sync Impact Report
-- Version change: 1.4.0 -> 1.4.1
-- Rationale: PATCH bump. Aligns layout paths, module-name examples, entry point
-  target, and Known Deviations with the 0.2.0 namespace migration to `maple.llm`
-  and `maple.rag` and the curated package facades. No principle, requirement, or
-  MUST/MUST NOT obligation is added, removed, or weakened.
+- Version change: 1.4.1 -> 1.5.0
+- Rationale: MINOR bump. Removes the application/demo entry layer, console script,
+  and example business tools from the base framework so `maple` is a pure library
+  namespace (`maple.llm`, `maple.rag`). Core capability contracts and OOP-first /
+  curated-facade rules are unchanged; the framework now explicitly forbids shipping
+  business scenario code or CLI entry points.
 - Modified principles:
-  I, III, IV, VI, VII, VIII, IX, X, XII (path and module-name references only)
+  VII. Domain-Oriented Module Organization (business domain modules belong to
+       consuming projects; framework MUST NOT ship business modules)
+  VIII. LangChain-Ecosystem Business Base Framework (namespace root replaces the
+        entry layer; repository MUST NOT ship demo/business scenarios or CLI entry)
+  XI. Runtime, Context, and Safety Discipline (library-only logging rule; consumer
+      applications own final user-facing printing)
 - Modified sections:
-  Technology Stack and Delivery Constraints (entry point target is now
-  `maple = "maple.main:main"`; console command name remains `maple`)
-  Known Deviations (all previously registered deviations converged and cleared)
+  Technology Stack and Delivery Constraints (removed CLI entry point requirement;
+  pure library distribution)
+  Development Workflow and Quality Gates (release sync no longer requires an entry
+  point declaration)
 - Added principles: none
 - Removed principles: none
 - Added sections: none
 - Removed sections: none
-- Migration note: public package paths move under the `maple` namespace
-  (`maple.llm`, `maple.rag`); existing functional public contracts remain and
-  package initializers are curated facades (<= ~20 primary names). Entry point
-  target updates to `maple.main:main`.
+- Migration note: framework 0.3.0 removes `maple.main`, the `maple` console command,
+  and example business tools (`weather`, `order`, `after_sales`); consuming projects
+  define their own tools and inject them via `declare_tool` / `ToolRegistry` /
+  `AgentService`.
 - Follow-up TODOs: none (amendment date set to 2026-12-22)
 -->
 
@@ -165,10 +172,10 @@ rewrite existing contracts solely for style.
 
 - Source code MUST be organized by business domain and functional domain. A single file
   MUST NOT mix tools, data contracts, or logic from multiple unrelated business domains.
-- Each business domain MUST own a dedicated module or package that keeps its data
-  contracts, tool definitions, and domain data access/logic together (for example,
-  `src/maple/llm/tools/weather.py`, `src/maple/llm/tools/order.py`,
-  `src/maple/llm/tools/after_sales.py`).
+- Each consumer-project business domain MUST own a dedicated module or package that
+  keeps its data contracts, tool definitions, and domain data access/logic together;
+  the framework repository itself MUST NOT ship business domain modules or example
+  scenario tools.
 - Adding a new business domain MUST add a new domain module and register/export it through
   the domain package aggregator; it MUST NOT append the new domain to an existing domain
   module or recreate a multi-domain `tools.py`.
@@ -207,20 +214,20 @@ single-scenario application. Capabilities are delivered as independent, composab
 packages that business projects consume selectively.
 
 - Framework capabilities MUST be organized as capability packages under `src/` (currently
-  `src/maple/llm` for model/agent/tool orchestration and `src/maple/rag` for retrieval backends; the
-  application and entry layer is `src/maple`). Each capability package MUST be
-  independently importable, testable, and replaceable without importing the entry layer
-  or another capability's private internals.
+  `src/maple/llm` for model/agent/tool orchestration and `src/maple/rag` for retrieval
+  backends; `src/maple` is the shared namespace root only). Each capability package MUST
+  be independently importable, testable, and replaceable without importing another
+  capability's private internals.
 - Capability packages MUST follow the same internal layering: domain contracts, errors,
   and settings first (`contracts.py`, `errors.py`, `config.py`); then protocols or
   abstract interfaces (`backend.py`, `embedding.py`); then concrete adapters or
   implementations in a dedicated subpackage (`backends/`, `tools/`); then orchestration
   services (`service.py`, `agent.py`); then registry and factory wiring (`registry.py`,
-  `factory.py`). The entry layer (`src/maple/main.py`) only assembles capabilities and MUST NOT
-  contain reusable capability logic.
+  `factory.py`). The namespace root (`src/maple/__init__.py`) MUST remain a lightweight
+  package marker and MUST NOT contain reusable capability or business logic.
 - Dependency direction MUST point from orchestration and adapters toward abstractions and
-  shared contracts. Core contracts, errors, and protocols MUST NOT import adapters, vendor
-  SDKs, or the entry layer. Capabilities MUST NOT import another capability's private
+  shared contracts. Core contracts, errors, and protocols MUST NOT import adapters or
+  vendor SDKs. Capabilities MUST NOT import another capability's private
   (`_`-prefixed) state; cross-capability use MUST go through the provider's public typed
   exports or a shared abstraction such as `src/maple/llm/tracing.py`.
 - Every replaceable capability MUST ship the same plug-in contract set: typed Pydantic
@@ -249,9 +256,11 @@ packages that business projects consume selectively.
 - Vendor clients for capabilities other than model providers (for example retrieval
   backends) MUST be constructed only inside adapter modules. Business and orchestration
   modules MUST NOT instantiate vendor clients.
-- Demo or business scenarios shipped in the repository (for example weather, order, and
-  after-sales tools) MUST live in domain tool/example modules and MUST NOT shape or
-  contaminate core contracts, registries, or configuration defaults.
+- The framework repository MUST NOT ship demo or business-scenario code, business
+  domain tools, or CLI entry points (for example weather, order, or after-sales tools);
+  consuming projects define business tools and inject them through `ToolRegistry` /
+  `AgentService`. Business scenarios MUST NOT shape or contaminate core contracts,
+  registries, or configuration defaults.
 - YAGNI and extraction threshold: new abstractions, extension points, configuration
   switches, caches, and registration/reflection layers MUST be justified by a concrete
   current requirement; extract a new abstraction only when the logic is reused in two or
@@ -371,8 +380,8 @@ sensitive information out of errors and traces.
 - Logs, errors, traces, and tool outputs MUST NOT include API keys, tokens, passwords,
   full connection strings, complete PII, raw document content, raw private query text, or
   vectors unless explicitly required and redacted; use safe identifiers and counts
-  instead. Logging MUST use the standard `logging` module; library modules MUST NOT
-  `print` (the CLI entrypoint may print final user-facing output).
+  instead. Logging MUST use the standard `logging` module; framework modules MUST NOT
+  `print` (only consuming applications may print final user-facing output).
 
 Rationale: Frameworks carry concurrency, async I/O, external services, and trace
 propagation; explicit context, bounded resources, safe telemetry, and untrusted-content
@@ -452,9 +461,9 @@ downstream imports and tooling.
 - **Development dependencies**: `pytest` >= 9.2.0 and `pyright` >= 1.1.414 are declared
   in the `dev` dependency group; static configuration lives in `pyrightconfig.json` and
   `ruff.toml`.
-- **Command-line entry point**: The project entry point is `maple = "maple.main:main"` in
-  `pyproject.toml`, implemented by `src/maple/main.py:main`; `main` MUST remain the
-  callable entry, and scripts MUST preserve this convention.
+- **Distribution**: The framework is a pure Python library distribution; `pyproject.toml`
+  MUST NOT declare console script entry points, and the repository MUST NOT ship an
+  application entry layer or demo CLI.
 
 ## Additional Constraints (LangChain Ecosystem and Dependency Governance)
 
@@ -554,8 +563,8 @@ downstream imports and tooling.
 - **Versioning and release**: The framework version follows semantic versioning -- MAJOR
   for breaking changes, MINOR for new capabilities, PATCH for fixes. Deprecated APIs MUST
   emit a deprecation warning with a replacement and removal plan, and remain for at least
-  one MINOR cycle. Releases MUST synchronize `README.md` capability tables, the docs
-  index, and the entry point declaration.
+  one MINOR cycle. Releases MUST synchronize `README.md` capability tables and the docs
+  index.
 - **CI gate**: Once CI is configured, it MUST run checks equivalent to the static checks
   and test gates above; CI configuration and parameters MUST NOT drift from the current
   toolchain, and failing changes MUST NOT merge.
@@ -590,4 +599,4 @@ downstream imports and tooling.
   Constraints MUST be rolled back. Repeated or intentional exceptions MUST be resolved by
   amendment rather than informal practice.
 
-**Version**: 1.4.1 | **Ratified**: 2026-12-20 | **Last Amended**: 2026-12-22
+**Version**: 1.5.0 | **Ratified**: 2026-12-20 | **Last Amended**: 2026-12-22

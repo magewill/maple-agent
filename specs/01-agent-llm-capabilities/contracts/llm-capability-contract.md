@@ -9,7 +9,7 @@
 - 所有外部数据契约使用 Pydantic v2 冻结模型；公开函数/方法的参数与返回值必须有完整类型注解。
 - 公开边界不得抛出第三方 SDK 异常、裸 `ValueError`/`RuntimeError`/`KeyError`，失败统一使用 `LLMError` 层次或结构化失败结果（`ToolResult(is_error=True)`、`ToolMessage(status="error")`、响应中的错误类别字段）。
 - 错误、日志、追踪与测试产物不得包含密钥、完整连接串或原始异常敏感文本；原始异常仅通过异常链（`__cause__`）保留。
-- 库模块使用标准 `logging`，不得 `print`；CLI 入口可打印最终用户输出。
+- 库模块使用标准 `logging`，不得 `print`；框架不提供 CLI 入口。
 - 现有 `src/maple/rag/` 只依赖 `src/maple/llm/tracing.py` 的公开函数；不得修改 RAG 行为或要求其适配新 LLM 接口。
 
 ## 2. 配置契约
@@ -190,7 +190,7 @@ class ToolRegistry:
 - 超时：每次调用受 `default_timeout_seconds`（或注册级别配置）限制；超时返回 `ToolResult(is_error=True, error_category="timeout")`；同步执行使用每注册表至多 16 个守护线程配额，超时后工作线程无法强杀但为守护线程且并发受限（手册说明）；异步调用可取消协程，公开 `ainvoke` 取消以 `LLMCancelledError` 类型化返回并记录追踪取消状态（Agent 内部路径保留原始 `CancelledError` 传播以支持任务取消）。
 - 追踪：每次工具执行产生 `tool_call` 追踪记录（工具名、调用标识、状态、错误类别、耗时，按策略附带安全参数/结果摘要）。
 - 不可信数据：工具输出仅作为数据回传模型与调用方，不得作为指令改变系统提示、工具权限或执行策略。
-- 既有演示工具声明：`get_weather`、`query_order`、`query_after_sales` 为只读（`side_effect=False`）；`create_after_sales_request` 为副作用（`side_effect=True`）；工具函数签名与返回值保持兼容。
+- 核心框架不内置业务工具模块；使用方通过 `declare_tool` 或 `ToolRegistry.register(..., declaration=...)` 声明工具副作用，工具函数签名与行为由使用方维护。
 - Agent 路径：私有中间件包裹 `wrap_tool_call`/`awrap_tool_call`，复用同一超时/策略/脱敏/追踪规则，并以 `ToolMessage(status="error", artifact={"error_category": ...})` 回传工具失败，保持 `tool_call_id` 配对。
 
 ## 7. MCP 工具源契约
@@ -246,7 +246,7 @@ class McpToolProvider:
 
 - 0.2.0 破坏性迁移：包命名空间统一为 `maple.llm`；`src/maple/llm/__init__.py` 仅保留精简 facade（`__all__` 不超过约 20 个主入口：Agent/对话/配置主入口/注册表/安全工具边界/追踪）；`LLMError`、契约模型、`get_model`/`get_base_url`/`get_api_key`/`require_env`、提供方与 MCP 细节从所属子模块导入。既有函数式调用签名（`chat`、`chat_structured`、`chat_with_tools`、`load_settings` 等）保持不变，新增字段均带默认值。
 - 错误类型收敛（D-1）为有意契约变更：原先捕获 `ValueError`/`RuntimeError` 的调用方需迁移为捕获 `LLMError` 对应子类；保持原有校验消息语义（如 `system_prompt`、`max_iterations` 错误文本），迁移说明写入开发手册与 CR/变更说明。
-- 既有示例入口 `maple = "maple.main:main"` 保持可运行；入口更新为演示副作用审批中断-恢复流程，不改变命令行入口声明。
+- 0.3.0 移除 `maple.main` 演示入口与 `maple` 控制台脚本：`pyproject.toml` 不再声明 `[project.scripts]`，框架仅作为库发布使用。
 - 不修改 `src/maple/rag/` 与现有模型提供方依赖；不新增顶层目录；`tests/` 与 `docs/` 属于宪法固定骨架。MCP 工具源已作为独立后续任务补充（后续评审修复同步增强）：仅新增可选 extra `mcp`（`langchain[mcp]>=1.7.0`）并同步 `pyproject.toml`/`uv.lock`，默认基础依赖约束与未启用 MCP 时行为保持不变；`ToolResult` 新增 `retryable: bool=False` 字段为向后兼容扩展。
 - 新增模型提供方：实现 `ProviderAdapter`、经 `ProviderRegistry.register` 登记、运行 `run_provider_conformance`、更新手册不支持能力表与开发手册；调用方/契约无需修改。
 - 新增工具来源：实现 `BaseTool` 并通过 `declare_tool`（或注册声明）登记，自动获得策略、超时、脱敏、审批与追踪能力；调用方与执行层无需修改。

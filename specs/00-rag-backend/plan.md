@@ -22,7 +22,7 @@
 
 **Target Platform**: Python 3.12 跨平台（Windows / Linux / macOS），不依赖平台特性。
 
-**Project Type**: 单项目 Python 库/CLI（`src/` 布局，入口 `maple = "maple.main:main"` 保持不变）。
+**Project Type**: 单项目 Python 库（`src/` 布局，顶层命名空间 `maple`，不提供 CLI 入口）。
 
 **Performance Goals**: 参考后端契约一致性套件在 60 秒内完成（SC-004）；参考后端单次检索在 10,000 分块规模下目标 1 秒内返回（非硬性门禁）；`RagService` 自身仅做校验、协商与轻量融合，不引入额外网络或 I/O。
 
@@ -109,7 +109,7 @@ pyproject.toml                           # 不修改
 uv.lock                                  # 不修改
 ```
 
-**Structure Decision**: 采用单项目结构，新增顶层领域包 `src/maple/rag/`，与 `src/maple/llm/` 并列。检索存储契约与 LLM/Agent 编排职责不同，独立成域符合原则 VI/VII，也避免把多数据库适配逻辑塞入现有工具或模型工厂。跨域仅通过共享追踪抽象 `maple.llm.tracing.trace` 依赖，方向为 `rag -> 共享抽象`，不反向依赖。`src/maple/llm` 行为与 `src/maple/main.py` 入口流程保持兼容，保证既有行为零回归。
+**Structure Decision**: 采用单项目结构，新增顶层领域包 `src/maple/rag/`，与 `src/maple/llm/` 并列。检索存储契约与 LLM/Agent 编排职责不同，独立成域符合原则 VI/VII，也避免把多数据库适配逻辑塞入现有工具或模型工厂。跨域仅通过共享追踪抽象 `maple.llm.tracing.trace` 依赖，方向为 `rag -> 共享抽象`，不反向依赖。`src/maple/llm` 行为保持兼容，保证既有行为零回归。
 
 ## Complexity Tracking
 

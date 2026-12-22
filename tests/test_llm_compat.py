@@ -154,71 +154,6 @@ def test_chat_with_tools_raises_typed_error_when_approval_required() -> None:
     assert calls == []
 
 
-def test_demo_main_approval_loop_with_fake_service(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    import importlib
-
-    main_module = importlib.import_module("maple.main")
-
-    events: list[str] = []
-
-    from maple.llm.contracts import AgentResponse, ApprovalRequest, ToolCallRecord
-
-    def _pending_response() -> AgentResponse[Any]:
-        return AgentResponse[Any](
-            content="",
-            status="awaiting_approval",
-            session_id=main_module.DEMO_SESSION_ID,
-            pending_approvals=[
-                ApprovalRequest(
-                    tool_name="create_after_sales_request",
-                    tool_call_id="c1",
-                    arguments_summary='{"order_id": "A1003"}',
-                )
-            ],
-            tool_calls=[
-                ToolCallRecord(
-                    tool_name="create_after_sales_request",
-                    tool_call_id="c1",
-                    arguments_summary='{"order_id": "A1003"}',
-                    status="pending_approval",
-                )
-            ],
-        )
-
-    def _completed_response() -> AgentResponse[Any]:
-        return AgentResponse[Any](
-            content="演示已完成",
-            status="completed",
-            session_id=main_module.DEMO_SESSION_ID,
-        )
-
-    class _ScriptedService:
-        def __init__(self, **kwargs: Any) -> None:
-            self.kwargs = kwargs
-            events.append("init")
-
-        def run(self, request: ChatRequest, *, session_id: str | None = None) -> Any:
-            events.append(f"run:{session_id}")
-            return _pending_response()
-
-        def resume(self, session_id: str, decisions: Any) -> Any:
-            events.append(f"resume:{session_id}:{decisions[0].decision}")
-            return _completed_response()
-
-    monkeypatch.setattr(main_module, "AgentService", _ScriptedService)
-    monkeypatch.setattr(main_module, "check_tracing_auth", lambda: False)
-    monkeypatch.setattr(main_module, "flush_tracing", lambda: None)
-    main_module.main()
-    output = capsys.readouterr().out
-    assert "待审批工具: create_after_sales_request" in output
-    assert "演示已完成" in output
-    assert events == ["init", f"run:{main_module.DEMO_SESSION_ID}", f"resume:{main_module.DEMO_SESSION_ID}:approve"]
-    assert callable(main_module.main)
-    _ = AgentService
-
-
 def test_rag_public_imports_remain_available() -> None:
     from maple.rag import RagService, load_rag_settings
     from maple.rag.backends.memory import MemoryRagBackend
@@ -226,36 +161,3 @@ def test_rag_public_imports_remain_available() -> None:
     assert MemoryRagBackend is not None
     assert RagService is not None
     assert callable(load_rag_settings)
-
-
-def test_demo_main_tolerates_tracing_auth_failure_and_flushes(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    import importlib
-
-    main_module = importlib.import_module("maple.main")
-    from maple.llm.contracts import AgentResponse
-    from maple.llm.errors import LLMTracingError
-
-    flushed: list[bool] = []
-
-    class _Service:
-        def __init__(self, **kwargs: Any) -> None:
-            self.kwargs = kwargs
-
-        def run(
-            self, request: ChatRequest, *, session_id: str | None = None
-        ) -> AgentResponse[Any]:
-            return AgentResponse[Any](content="降级演示完成", session_id=session_id)
-
-    def _auth_fail() -> bool:
-        raise LLMTracingError("追踪不可用")
-
-    monkeypatch.setattr(main_module, "AgentService", _Service)
-    monkeypatch.setattr(main_module, "check_tracing_auth", _auth_fail)
-    monkeypatch.setattr(
-        main_module, "flush_tracing", lambda: flushed.append(True)
-    )
-    main_module.main()
-    assert "降级演示完成" in capsys.readouterr().out
-    assert flushed == [True]

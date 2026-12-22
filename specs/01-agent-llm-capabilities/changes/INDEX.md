@@ -8,3 +8,5 @@
 | CR-20261222-112414 | task | applied | spec.md#FR-028、data-model、contracts、docs、src/llm/mcp/*、contracts.py、tools/registry.py、errors.py、tests、pyproject/uv.lock、pyrightconfig | 修复 MCP 实现核对发现的问题 | 2026-12-22 |
 | CR-20261222-142727 | task | applied | pyproject.toml、LICENSE、src/maple/llm/config.py、src/maple/rag/config.py、py.typed、tests、README、docs | 修复 wheel 打包与库模式导入适配问题 | 2026-12-22 |
 | CR-20261222-150524 | task | applied | pyproject.toml、uv.lock、src/maple/**、tests、README、docs、specs、constitution | 迁移统一 maple 命名空间并收敛包入口 facade（0.2.0 破坏性变更） | 2026-12-22 |
+| CR-20261222-152154 | task | applied | pyproject.toml、uv.lock、src/maple/main.py、src/maple/llm/tools/{weather,order,after_sales}.py、tests、README、docs、specs、constitution | 移除演示入口与业务示例工具（0.3.0 破坏性变更） | 2026-12-22 |
+| CR-20261222-152939 | task | applied | pyproject.toml、uv.lock、README.md、tests/test_packaging.py、history | 分发名重命名为 maple-agent（0.4.0） | 2026-12-22 |

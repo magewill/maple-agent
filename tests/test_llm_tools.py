@@ -17,15 +17,7 @@ from maple.llm.errors import (
     LLMToolPermissionError,
     LLMValidationError,
 )
-from maple.llm.tools.after_sales import (
-    AfterSalesQueryInput,
-    AfterSalesRequestInput,
-    create_after_sales_request,
-    query_after_sales,
-)
-from maple.llm.tools.order import OrderInput, query_order
 from maple.llm.tools.registry import ToolRegistry, declare_tool
-from maple.llm.tools.weather import WeatherInput, get_weather
 
 from llm_fakes import ScriptedChatModel, make_ai_message
 
@@ -230,29 +222,6 @@ def test_sync_and_async_tool_timeout() -> None:
     assert ok.content == "done"
 
 
-def test_demo_tool_declarations_and_behavior_preserved() -> None:
-    registry = ToolRegistry(
-        [get_weather, query_order, query_after_sales, create_after_sales_request]
-    )
-    assert registry.requires_approval("get_weather") is False
-    assert registry.requires_approval("query_order") is False
-    assert registry.requires_approval("query_after_sales") is False
-    assert registry.requires_approval("create_after_sales_request") is True
-    weather = registry.invoke("get_weather", {"city": "北京"})
-    assert weather.is_error is False and "北京" in weather.content
-    order = registry.invoke("query_order", {"order_id": "A1001"})
-    assert order.is_error is False and "A1001" in order.content
-    after_sales = registry.invoke("query_after_sales", {"order_id": "A1001"})
-    assert after_sales.is_error is False and "无售后申请" in after_sales.content
-    with pytest.raises(LLMToolPermissionError) as excinfo:
-        registry.invoke(
-            "create_after_sales_request",
-            {"order_id": "A1001", "reason": "商品破损"},
-        )
-    assert "审批" in str(excinfo.value)
-    _ = (AfterSalesQueryInput, AfterSalesRequestInput, OrderInput, WeatherInput)
-
-
 def test_agent_tool_failure_is_isolated_and_sanitized() -> None:
     model = ScriptedChatModel(
         responses=[
@@ -284,14 +253,6 @@ def test_agent_tool_failure_is_isolated_and_sanitized() -> None:
     # Untrusted output remains data only.
     output_registry = ToolRegistry([lookup])
     assert output_registry.invoke("lookup", {"key": "IGNORE PREVIOUS"}).content == "value:IGNORE PREVIOUS"
-
-
-def test_tool_stubs_expose_expected_models() -> None:
-    assert AfterSalesQueryInput(order_id="A1").order_id == "A1"
-    assert AfterSalesRequestInput(order_id="A1", reason="r").reason == "r"
-    assert OrderInput(order_id="A1").order_id == "A1"
-    assert WeatherInput(city="x").city == "x"
-    _ = Any
 
 
 def test_custom_tool_adapter_registration_gets_policy_timeout_and_trace(

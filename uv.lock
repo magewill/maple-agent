@@ -1053,8 +1053,8 @@ wheels = [
 ]
 
 [[package]]
-name = "maple"
-version = "0.2.0"
+name = "maple-agent"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "langchain" },

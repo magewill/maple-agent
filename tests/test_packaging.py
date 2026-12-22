@@ -133,3 +133,23 @@ def test_package_facades_are_curated() -> None:
     assert not hasattr(maple.llm, "LLMErrorCategory")
     assert "RagError" not in maple.rag.__all__
     assert not hasattr(maple.rag, "RagError")
+
+def test_framework_ships_no_business_demo_modules() -> None:
+    import importlib.util
+
+    for module_name in (
+        "maple.main",
+        "maple.llm.tools.weather",
+        "maple.llm.tools.order",
+        "maple.llm.tools.after_sales",
+    ):
+        assert importlib.util.find_spec(module_name) is None, module_name
+
+def test_distribution_name_uses_maple_agent_with_maple_namespace() -> None:
+    import tomllib
+
+    pyproject_path = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    assert data["project"]["name"] == "maple-agent"
+    assert data["tool"]["uv"]["build-backend"]["module-name"] == ["maple"]
+    assert "scripts" not in data["project"]

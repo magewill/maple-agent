@@ -1,6 +1,6 @@
 # Maple Agent Framework
 
-基于 LangChain v1 + LangGraph + Langfuse 的 Agent 业务基座框架，当前提供 LLM/Agent 编排能力包（`src/maple/llm`）与可插拔 RAG 检索能力包（`src/maple/rag`），入口层为 `src/maple`。
+基于 LangChain v1 + LangGraph + Langfuse 的 Agent 业务基座框架，当前提供 LLM/Agent 编排能力包（`src/maple/llm`）与可插拔 RAG 检索能力包（`src/maple/rag`），统一位于 `maple` 顶层命名空间（`src/maple`）下；框架不内置业务演示代码或 CLI 入口。
 
 ## 能力列表
 
@@ -24,18 +24,13 @@
 - 开发依赖：`pytest >= 9.2.0`、`pyright >= 1.1.414`
 - 依赖声明单源：`pyproject.toml` 与 `uv.lock`；统一使用 `uv sync` / `uv run` 工作流。
 
-## 入口点
-
-- 命令行入口：`maple = "maple.main:main"`，实现位于 `src/maple/main.py:main`，演示电商客服 Agent 的工具调用与副作用工具审批中断-恢复流程。
-- 运行前需在环境变量或 `.env` 中配置 `LLM_MODEL`、`LLM_BASE_URL`、`LLM_API_KEY`（可选 `LLM_PROVIDER` 默认 `openai`）；Langfuse 凭据可选；使用 MCP 工具源时额外配置 `MCP_SERVERS` JSON（见开发手册 §6）。
-
 ## 作为依赖导入
 
-项目以 `maple` 名称打包为单个顶层命名空间包，内部包含 `maple.llm`（模型/Agent/工具/追踪）、`maple.rag`（RAG 检索）与 `maple.main`（演示入口层）。
+项目以 `maple-agent` 分发名打包（wheel 文件名 `maple_agent-<version>-...whl`），导入命名空间仍为 `maple`，内部包含 `maple.llm`（模型/Agent/工具/追踪）与 `maple.rag`（RAG 检索）；框架不内置业务工具或 CLI 入口。
 
 ```sh
 uv build --wheel                                      # 产物位于 dist/
-uv pip install dist/maple-0.2.0-py3-none-any.whl      # 在目标环境安装
+uv pip install dist/maple_agent-0.4.0-py3-none-any.whl  # 在目标环境安装
 ```
 
 ```python
@@ -45,9 +40,10 @@ from maple.rag import RagService
 
 - **包布局与 facade**：`maple.llm.__init__`（20 个主入口）与 `maple.rag.__init__`（12 个主入口）只做精简 facade；契约、错误、配置辅助函数、提供方、MCP 与具体工具/后端实现从所属子模块导入（例如 `from maple.llm.contracts import ChatRequest`、`from maple.llm.errors import LLMError`、`from maple.rag.errors import RagError`、`from maple.rag.backends.memory import MemoryRagBackend`）。
 - **OOP 优先**：新代码优先使用类封装服务、适配器、注册表与存储并通过构造注入协作对象；既有函数式公开入口（`chat`、`load_settings` 等）保持不变。
-- 可选 MCP 依赖通过 `mcp` extra 提供：`uv sync --extra mcp`（源码工作流）；下游安装 `maple[mcp]` 时包含 `langchain[mcp]`。
-- `.env` 定位：源码/可编辑安装优先加载仓库根 `.env`；安装 wheel 后 `load_env()` 从当前工作目录向上查找最近的 `.env`，未找到则不加载，也可直接使用进程环境变量或显式传入设置对象。
-- 三个包均包含 `py.typed` 标记，支持下游 pyright/mypy 类型解析。
+- **无业务内置**：框架不提供演示业务工具、示例提示词或控制台命令；业务项目自行定义 LangChain 工具并通过 `declare_tool`/`AgentService`/`ToolRegistry` 注入。
+- 可选 MCP 依赖通过 `mcp` extra 提供：`uv sync --extra mcp`（源码工作流）；下游安装 `maple-agent[mcp]` 时包含 `langchain[mcp]`。
+- `.env` 定位：源码/可编辑安装优先加载仓库根 `.env`；安装 wheel 后 `load_env()` 从当前工作目录向上查找最近的 `.env`，未找到则不加载，也可直接使用进程环境变量或显式传入设置对象。运行前在环境变量或 `.env` 配置 `LLM_MODEL`、`LLM_BASE_URL`、`LLM_API_KEY`（可选 `LLM_PROVIDER` 默认 `openai`）；Langfuse 凭据可选；使用 MCP 工具源时额外配置 `MCP_SERVERS` JSON（见开发手册 §6）。
+- `maple`、`maple.llm`、`maple.rag` 包均包含 `py.typed` 标记，支持下游 pyright/mypy 类型解析。
 
 ### 从 0.1.x 迁移到 0.2.0
 
@@ -59,11 +55,23 @@ from maple.rag import RagService
 | `from llm import ChatRequest, ChatMessage` | `from maple.llm.contracts import ChatRequest, ChatMessage` |
 | `from llm import LLMError, LLMConfigurationError` | `from maple.llm.errors import LLMError, LLMConfigurationError` |
 | `from llm import McpToolProvider, load_mcp_settings` | `from maple.llm.mcp import McpToolProvider, load_mcp_settings` |
-| `from llm.tools import query_order, create_after_sales_request` | `from maple.llm.tools.order import query_order`、`from maple.llm.tools.after_sales import create_after_sales_request` |
 | `from llm import get_model, create_builtin_provider_registry, run_provider_conformance` | `from maple.llm.config import get_model`、`from maple.llm.factory import create_builtin_provider_registry`、`from maple.llm.conformance import run_provider_conformance` |
 | `from rag import RagService` | `from maple.rag import RagService` |
 | `from rag.errors import RagError` | `from maple.rag.errors import RagError` |
-| 控制台入口 `maple = "maple:main"` | `maple = "maple.main:main"`（命令名不变） |
+
+### 从 0.2.x 迁移到 0.3.0
+
+0.3.0 移除框架内置的演示入口与示例业务工具，保持基座框架纯净：
+
+- 删除 `maple.main`（`src/maple/main.py`）与 `pyproject.toml` 中的 `[project.scripts]`，不再安装 `maple` 控制台命令。
+- 删除示例业务工具 `maple.llm.tools.weather`、`maple.llm.tools.order`、`maple.llm.tools.after_sales`。
+- 业务项目自行定义工具并使用 `from langchain_core.tools import tool`、`maple.llm.declare_tool`、`AgentService` 与 `ToolRegistry` 组装；核心契约、审批与追踪机制不变。
+
+### 从 0.3.x 迁移到 0.4.0
+
+- 分发名 `maple` 更名为 `maple-agent`，避免与已有 PyPI 包名冲突；wheel 文件名变为 `maple_agent-0.4.0-py3-none-any.whl`。
+- 导入命名空间保持 `maple` 不变（`from maple.llm import ...`、`from maple.rag import ...` 无需修改）。
+- 依赖声明同步改为 `maple-agent` / `maple-agent[mcp]`；需先卸载旧分布 `pip uninstall maple` 再安装 `maple-agent`（或使用构建出的 wheel）。
 
 ## 文档
 

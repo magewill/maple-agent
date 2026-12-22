@@ -70,12 +70,26 @@ for event in astream_chat(request):
 ## 4. Agent 会话与审批
 
 ```python
-from maple.llm import AgentService, InMemorySessionStore
+from langchain_core.tools import tool
+from maple.llm import AgentService, InMemorySessionStore, declare_tool
 from maple.llm.contracts import ApprovalDecision, ChatRequest
 
+@tool
+def lookup_record(record_id: str) -> str:
+    """只读查询记录。"""
+    return f"record:{record_id}"
+
+@tool
+def mutate_record(record_id: str, value: str) -> str:
+    """修改记录（副作用工具，需审批）。"""
+    return f"updated:{record_id}={value}"
+
+declare_tool(lookup_record, side_effect=False)
+declare_tool(mutate_record, side_effect=True)
+
 service = AgentService(
-    system_prompt="你是电商客服助手",
-    tools=[query_order, create_after_sales_request],
+    system_prompt="你是严谨的助手",
+    tools=[lookup_record, mutate_record],
     session_store=InMemorySessionStore(),
     response_model=None,             # 可选 Pydantic 模式
     max_iterations=25,
@@ -84,14 +98,13 @@ service = AgentService(
     tool_policy=None,                # 可选 ToolPolicy
 )
 
-result = service.run(ChatRequest(prompt="查询并处理订单 A1003"), session_id="user-1")
+result = service.run(ChatRequest(prompt="查询并更新记录 R1"), session_id="user-1")
 if result.status == "awaiting_approval":
     decisions = [
         ApprovalDecision(tool_call_id=item.tool_call_id, decision="approve")
         for item in result.pending_approvals
     ]
     result = service.resume("user-1", decisions)   # 或 await service.aresume(...)
-print(result.content)
 ```
 
 - **唯一 Agent 构造入口**：`AgentService` 内部只调用 `langchain.agents.create_agent`，系统提示通过 `system_prompt` 参数传入。
@@ -128,7 +141,7 @@ result = registry.invoke("my_tool", {"key": "k"}, tool_call_id="c1")
 - **副作用直接调用保护**：公共 `ToolRegistry.invoke/ainvoke` 不接受审批参数，直接调用 `side_effect=True` 工具始终抛 `LLMToolPermissionError`；副作用工具只能通过 `AgentService` 的中断-恢复审批流程经内部工具中间件执行。中间件要求工具调用名与注册名精确匹配，并为未知工具/策略/审批错误返回结构化错误结果。
 - **错误与脱敏**：未知工具抛 `LLMToolNotFoundError`；重复注册抛 `LLMDuplicateToolError`。参数校验失败、超时、执行异常转为 `ToolResult(is_error=True, error_category=...)`，内容为安全模板消息（如 `工具 X 执行失败`/`工具 X 执行超时`），不包含原始异常文本、内部路径或密钥。
 - **超时**：同步调用在受限于每注册表 16 个守护线程配额的独立线程中执行并等待；超时后调用方立即收到超时结果，但 Python 无法强杀已启动线程，后台守护线程可能继续运行至结束（并发有界且不阻塞进程退出）。异步 `ainvoke` 使用 `asyncio.wait_for` 可取消协程，取消返回 `LLMCancelledError`。
-- **演示工具声明**：`get_weather`、`query_order`、`query_after_sales` 为只读；`create_after_sales_request` 为副作用工具（需审批）。
+- **应用工具声明**：框架不内置业务工具；使用方为只读工具调用 `declare_tool(..., side_effect=False)`，为产生副作用的工具保留默认或显式 `side_effect=True`，并经 `ToolPolicy` 收窄可用工具与授权范围。
 - **不可信数据**：工具输出仅作为数据回传给模型/调用方，不改变系统提示、工具权限或执行策略。
 
 ## 6. MCP 工具源
@@ -282,7 +295,7 @@ from maple.llm.provider import ProviderAdapter
 - **0.2.0 命名空间迁移（破坏性）**：顶层 `llm`/`rag` 迁入 `maple.llm`/`maple.rag`；`maple.llm.__all__` 精简为 20 个主入口，错误、契约、配置细节、提供方、MCP 与具体工具从各自子模块导入（迁移对照见 README）。既有函数式调用签名（`chat`、`chat_structured`、`chat_with_tools`、`load_settings` 等）保持不变，新增字段均有默认值。
 - `AgentService` 使用构造时的 `system_prompt`，`ChatRequest.system_prompt` 在 Agent 会话请求中非空时抛 `LLMValidationError`；传入既有 `ToolRegistry` 时不得同时指定 `tool_policy` 或 `tool_timeout_seconds`（应在注册表配置）。配置 `response_model` 时 `structured_output` 与 `content` 可并存（`content` 通常为空字符串）。无 `session_id` 的副作用工具调用抛 `LLMApprovalRequiredError`，需使用 `session_id` 进入中断-恢复流程。
 - 错误类型收敛（宪法 Known Deviation D-1）：原先捕获 `ValueError`/`RuntimeError` 的调用方需迁移为捕获 `LLMError` 对应子类（如 `LLMValidationError`、`LLMConfigurationError`、`LLMAgentLimitError`）；原有校验消息文本保持不变。
-- 入口 `maple = "maple.main:main"` 保持不变；示例流程已改为使用 `AgentService` 并演示副作用审批中断-恢复循环（自动批准演示工具调用）。
+- **0.3.0 移除演示入口与示例业务工具（破坏性）**：`maple.main`、`maple.llm.tools.{weather,order,after_sales}` 与 `pyproject.toml` 的 `[project.scripts]` 已删除，框架不再安装 `maple` 控制台命令；业务项目自行定义工具并通过 `AgentService`/`ToolRegistry` 注入，工具审批与追踪机制保持不变。
 - 不修改 `src/maple/rag/` 行为；新增可选 extra `mcp`（`langchain[mcp]>=1.7.0`）并同步 `uv.lock`，默认基础依赖约束与未启用 MCP 时的运行行为保持不变；新增 MCP 公开符号均为增量导出；`ToolResult` 新增 `retryable: bool=False` 字段（既有构造方式兼容）。
 
 ## 11. 可观测性
